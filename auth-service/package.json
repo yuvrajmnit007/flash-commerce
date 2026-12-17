@@ -6,17 +6,22 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env --watch server.js",
     "start": "node --env-file-if-exists=.env server.js",
-    "db:start": "node scripts/local-db.js",
+    "db:start": "node scripts/local-db.js && node scripts/setup-session.js",
     "db:stop": "node scripts/local-db.js stop",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:generate": "prisma generate",
     "db:status": "prisma migrate status",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "test:integration": "node --env-file=.env --test tests/*.test.js",
+    "session:setup": "node scripts/setup-session.js"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
+    "bcryptjs": "3.0.3",
+    "cookie-parser": "1.4.7",
     "express": "5.3.0",
+    "jsonwebtoken": "9.0.3",
     "pg": "8.23.1"
   },
   "devDependencies": {
