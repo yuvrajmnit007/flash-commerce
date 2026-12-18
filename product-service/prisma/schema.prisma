@@ -1,0 +1,22 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Positive price, nonblank title and INR checks are retained in migration SQL.
+model Product {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title       String   @db.VarChar(200)
+  description String?  @db.VarChar(2000)
+  price       Decimal  @db.Decimal(12, 2)
+  currency    String   @default("INR") @db.VarChar(3)
+  imageUrl    String?  @map("image_url") @db.VarChar(2048)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt, id])
+  @@map("products")
+}

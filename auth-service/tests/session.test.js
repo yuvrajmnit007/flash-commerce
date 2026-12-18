@@ -56,6 +56,27 @@ test('login, verified identity, rejected tokens and logout cookie', async () => 
     assert.equal(profile.status, 200);
     assert.deepEqual((await profile.json()).user, payload.user);
 
+    const adminCheck = (sessionCookie, headers = {}) => fetch(`${base}/admin-check`, {
+      headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+    });
+    assert.equal((await adminCheck()).status, 401);
+    const denied = await adminCheck(cookie);
+    assert.equal(denied.status, 403);
+    assert.deepEqual(await denied.json(), { error: 'You do not have permission to access this resource.' });
+    assert.equal((await adminCheck(cookie, { 'X-Role': 'ADMIN' })).status, 403);
+    assert.equal((await fetch(`${base}/admin-check?role=ADMIN`, { headers: { Cookie: cookie } })).status, 403);
+
+    // Only promote this randomly named test account; never alter real accounts.
+    await prisma.user.update({ where: { email }, data: { role: 'ADMIN' } });
+    const granted = await adminCheck(cookie);
+    assert.equal(granted.status, 200);
+    assert.deepEqual(await granted.json(), { message: 'Admin access granted.' });
+    assert.equal((await (await me(cookie)).json()).user.role, 'ADMIN');
+
+    // The same JWT must lose admin access immediately after database demotion.
+    await prisma.user.update({ where: { email }, data: { role: 'CUSTOMER' } });
+    assert.equal((await adminCheck(cookie)).status, 403);
+
     const options = { algorithm: 'HS256', subject: payload.user.id, issuer: 'flash-commerce-auth', audience: 'flash-commerce', expiresIn: '1h' };
     const invalidTokens = [
       'garbage',
@@ -66,7 +87,10 @@ test('login, verified identity, rejected tokens and logout cookie', async () => 
       jwt.sign({}, secret, { ...options, subject: 'not-a-uuid' }),
       jwt.sign({}, secret, { ...options, subject: randomUUID() }),
     ];
-    for (const token of invalidTokens) assert.equal((await me(`token=${token}`)).status, 401);
+    for (const token of invalidTokens) {
+      assert.equal((await me(`token=${token}`)).status, 401);
+      assert.equal((await adminCheck(`token=${token}`)).status, 401);
+    }
 
     const logout = await post('logout', {}, cookie);
     assert.equal(logout.status, 200);
