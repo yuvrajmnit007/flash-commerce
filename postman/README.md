@@ -2,9 +2,10 @@
 
 ## Start the services
 
-Use three terminals. In each service directory run `npm run dev`.
+Use four terminals. In each service directory run `npm run dev`.
 - auth-service: http://127.0.0.1:5000
 - product-service: http://127.0.0.1:5001
+- cart-service: http://127.0.0.1:5002
 - inventory-service: http://127.0.0.1:5003
 
 If PostgreSQL is stopped, first run `npm run db:start` inside auth-service.
@@ -22,7 +23,8 @@ Send requests individually in folder order:
 3. Before admin requests: in auth-service run `npm run db:studio`; open http://localhost:5555, select User, find your own learning account, change role CUSTOMER to ADMIN, save. This is a local learning/bootstrap action, never a public signup capability. `/me` should now show ADMIN without another login because auth reads the role on every request.
 4. Admin check returns 200. Create product returns 201; its script saves productId in collection variables. List/get return 200. Remove a same-named environment variable if it overrides collection productId.
 5. Set stock returns 200; read stock returns 200. Send PUT twice: quantity remains 10. Negative quantity returns 400 and does not change stock.
-6. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
+6. Cart: GET /api/cart, PUT /api/cart/items/{{productId}} with {"quantity":2}, then DELETE that item (204). Any logged-in user can use their own cart. No userId or price body needed.
+7. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
 
 Do not run the whole collection automatically on the first attempt: manual role promotion is required, and repeated registration is expected to return 409. Repeated product POST creates another product.
 
@@ -40,6 +42,16 @@ Do not run the whole collection automatically on the first attempt: manual role 
 | POST | {{productUrl}}/api/product | ADMIN | title, price; optional description, currency, imageUrl |
 | GET | {{inventoryUrl}}/api/inventory/{{productId}} | Public | None |
 | PUT | {{inventoryUrl}}/api/inventory/{{productId}} | ADMIN | availableQty |
+
+Cart APIs (all require login):
+
+| Method | URL | Body | Success |
+| --- | --- | --- | --- |
+| GET | {{cartUrl}}/api/cart | None | 200, items array |
+| PUT | {{cartUrl}}/api/cart/items/{{productId}} | {"quantity":2} | 200, saved item |
+| DELETE | {{cartUrl}}/api/cart/items/{{productId}} | None | 204, empty body |
+
+Quantity must be an integer 1–100. PUT replaces quantity; DELETE removes an item, including safely repeating deletion. Cart stores IDs/quantities only, without totals or stock guarantees. It never accepts a client-selected owner. To prove ownership, log in as a second user: their cart is separate. Cart Studio is http://localhost:5558. Cart setup commands match inventory's, run from cart-service.
 
 Each service additionally has GET /health (process responds) and GET /ready (its own database table is accessible). Inventory readiness does not check auth/product availability.
 
@@ -72,4 +84,4 @@ No new external keys are needed. If ports change, update these URLs and Postman 
 
 To view inventory rows: run `npm run db:studio` inside inventory-service and open http://localhost:5557. Product Studio uses 5556; auth uses 5555. Studio ports are different from API ports.
 
-Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read. Remaining: cart, reservation/release, checkout/orders, payment, events/cache, gateway/containerization, frontend and deployment.
+Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Remaining: reservation/release, checkout/orders, payment, events/cache, gateway/containerization, frontend and deployment.
