@@ -1,0 +1,75 @@
+# Postman learning guide
+
+## Start the services
+
+Use three terminals. In each service directory run `npm run dev`.
+- auth-service: http://127.0.0.1:5000
+- product-service: http://127.0.0.1:5001
+- inventory-service: http://127.0.0.1:5003
+
+If PostgreSQL is stopped, first run `npm run db:start` inside auth-service.
+Inventory initial setup: `npm install`, `npm run db:setup`, `npm run db:generate`, `npm run db:migrate`.
+
+## Import and execute
+
+Import `Flash-Commerce.postman_collection.json` in Postman. Open collection Variables. Defaults are local demo credentials, not existing accounts. Change email/password if desired. Keep the host consistently `127.0.0.1`.
+
+Use No Auth; keep the cookie jar enabled. Login stores the HttpOnly `token` cookie automatically. The cookie belongs to the host, so Postman sends it to the other local service ports too. Do not paste DATABASE_URL or JWT_SECRET into Postman. Browser and Postman cookie jars are separate.
+
+Send requests individually in folder order:
+1. All health/ready checks should return 200.
+2. Register (201), login (200), current user (200). Register only once; the same email again returns 409. Registration does not log you in.
+3. Before admin requests: in auth-service run `npm run db:studio`; open http://localhost:5555, select User, find your own learning account, change role CUSTOMER to ADMIN, save. This is a local learning/bootstrap action, never a public signup capability. `/me` should now show ADMIN without another login because auth reads the role on every request.
+4. Admin check returns 200. Create product returns 201; its script saves productId in collection variables. List/get return 200. Remove a same-named environment variable if it overrides collection productId.
+5. Set stock returns 200; read stock returns 200. Send PUT twice: quantity remains 10. Negative quantity returns 400 and does not change stock.
+6. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
+
+Do not run the whole collection automatically on the first attempt: manual role promotion is required, and repeated registration is expected to return 409. Repeated product POST creates another product.
+
+## Every business API
+
+| Method | URL | Access | Body |
+| --- | --- | --- | --- |
+| POST | {{authUrl}}/api/user/register | Public | firstName, lastName, email, password |
+| POST | {{authUrl}}/api/user/login | Public | email, password |
+| GET | {{authUrl}}/api/user/me | Login cookie | None |
+| GET | {{authUrl}}/api/user/admin-check | ADMIN | None |
+| POST | {{authUrl}}/api/user/logout | Public | None |
+| GET | {{productUrl}}/api/product?page=1&limit=20 | Public | None |
+| GET | {{productUrl}}/api/product/{{productId}} | Public | None |
+| POST | {{productUrl}}/api/product | ADMIN | title, price; optional description, currency, imageUrl |
+| GET | {{inventoryUrl}}/api/inventory/{{productId}} | Public | None |
+| PUT | {{inventoryUrl}}/api/inventory/{{productId}} | ADMIN | availableQty |
+
+Each service additionally has GET /health (process responds) and GET /ready (its own database table is accessible). Inventory readiness does not check auth/product availability.
+
+For bodies select Body → raw → JSON. Examples are already in the collection. Product price is a string, e.g. "1499.90"; quantity is a number, e.g. 10. Currency supports INR. Optional imageUrl must be HTTPS. List page starts at 1; limit is 1–100.
+
+## Inventory implementation explained
+
+- `prisma/schema.prisma`: one row per product. productId is the UUID primary key; availableQty is a whole number; updatedAt records the last write.
+- `prisma/migrations/.../migration.sql`: PostgreSQL table and quantity CHECK constraint. Application operations use Prisma. Migration SQL is schema history, not an alternative application data layer.
+- `db/prisma.js`: inventory's own Prisma client/pool, at most 5 connections.
+- `middleware/requireAdmin.js`: forwards the login cookie to auth /me. Missing/invalid session → 401; CUSTOMER → 403; auth unavailable → 503. No JWT secret is copied to inventory.
+- `routes/inventoryRoutes.js`: public GET and admin PUT.
+- `controllers/inventoryController.js`: validates UUID and quantity (0–1,000,000), checks the product through its API, and upserts inventory using Prisma. Upsert creates a missing row or updates the existing one. PUT returns 200 in either case. Product missing → 404; product unavailable → 503 without a stock write.
+- `server.js`: port, JSON size limit, routes, health/readiness and sanitized errors.
+- `scripts/setup-db.js`: local bootstrap creates flash_commerce_inventory on the existing PostgreSQL instance and writes an ignored .env only if missing. Existing differing DATABASE_URL is not overwritten.
+- `tests/inventory.test.js`: temporary users/product/stock verify permissions, repeat PUT, zero quantity, validation, database constraint and upstream outages. Fixtures are removed.
+
+No cross-database foreign key: product owns catalog data; inventory checks product existence through HTTP. Product deletion is not implemented yet; adding it will require lifecycle coordination. Concurrent admin PUTs use last-write-wins. This is stock administration, not a reservation or checkout algorithm. Stock reads are snapshots, not purchase guarantees. Before checkout, add atomic reservation/release logic so simultaneous buyers cannot oversell.
+
+## Where inventory .env values come from
+
+| Key | Source | Meaning |
+| --- | --- | --- |
+| PORT=5003 | Local convention in setup script | Inventory HTTP port; 5002 reserved for cart |
+| DATABASE_URL | Existing auth local PostgreSQL credentials, database name replaced | Own database flash_commerce_inventory on 127.0.0.1:55432 |
+| AUTH_SERVICE_URL=http://127.0.0.1:5000 | Auth .env PORT during setup, default 5000 | Current user/role verification |
+| PRODUCT_SERVICE_URL=http://127.0.0.1:5001 | Local product port convention | Product existence validation |
+
+No new external keys are needed. If ports change, update these URLs and Postman variables. Credentials are generated by the existing auth bootstrap; CHANGE_ME in .env.example is only a placeholder. Bootstrap shares a local PostgreSQL role for learning; separate database roles/least privilege are future production hardening.
+
+To view inventory rows: run `npm run db:studio` inside inventory-service and open http://localhost:5557. Product Studio uses 5556; auth uses 5555. Studio ports are different from API ports.
+
+Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read. Remaining: cart, reservation/release, checkout/orders, payment, events/cache, gateway/containerization, frontend and deployment.
