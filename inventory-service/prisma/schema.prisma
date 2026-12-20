@@ -8,9 +8,35 @@ datasource db {
 }
 
 model Inventory {
-  productId    String   @id @map("product_id") @db.Uuid
-  availableQty Int      @default(0) @map("available_qty")
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  productId    String        @id @map("product_id") @db.Uuid
+  availableQty Int           @default(0) @map("available_qty")
+  reservedQty  Int           @default(0) @map("reserved_qty")
+  reservations Reservation[]
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("inventory")
+}
+
+enum ReservationStatus {
+  ACTIVE
+  RELEASED
+  EXPIRED
+}
+
+model Reservation {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  idempotencyKey String            @map("idempotency_key") @db.Uuid
+  productId      String            @map("product_id") @db.Uuid
+  quantity       Int
+  status         ReservationStatus @default(ACTIVE)
+  expiresAt      DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  inventory      Inventory         @relation(fields: [productId], references: [productId], onDelete: Restrict)
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, expiresAt])
+  @@index([productId])
+  @@map("reservations")
 }

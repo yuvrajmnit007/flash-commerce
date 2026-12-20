@@ -42,6 +42,16 @@
       "key": "cartUrl",
       "value": "http://127.0.0.1:5002",
       "type": "string"
+    },
+    {
+      "key": "reservationKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reservationId",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -623,7 +633,229 @@
       ]
     },
     {
-      "name": "6. Logout",
+      "name": "6. Reservations — logged-in owner",
+      "description": "Requires configured stock (at least 1). Run before logout. First request creates reservationKey once and saves reservationId. Keep same key for retries; clear reservationKey in collection Variables only for a NEW attempt. Released/expired keys replay the old terminal reservation. Default hold lifetime 300s, expiry sweep 5000ms. Never run admin stock reset while a hold is active (409).",
+      "item": [
+        {
+          "name": "Create or replay hold — keeps same key",
+          "request": {
+            "method": "POST",
+            "url": "{{inventoryUrl}}/api/inventory/reservations",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{reservationKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"reservationKey\")) { pm.collectionVariables.set(\"reservationKey\", pm.variables.replaceIn(\"{{$guid}}\")); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if ([200, 201].includes(pm.response.code)) { pm.collectionVariables.set(\"reservationId\", pm.response.json().reservation.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay same hold — no second decrement",
+          "request": {
+            "method": "POST",
+            "url": "{{inventoryUrl}}/api/inventory/reservations",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{reservationKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read my reservation",
+          "request": {
+            "method": "GET",
+            "url": "{{inventoryUrl}}/api/inventory/reservations/{{reservationId}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read available and reserved stock",
+          "request": {
+            "method": "GET",
+            "url": "{{inventoryUrl}}/api/inventory/{{productId}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject key reuse with different quantity",
+          "request": {
+            "method": "POST",
+            "url": "{{inventoryUrl}}/api/inventory/reservations",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{reservationKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Release hold",
+          "request": {
+            "method": "POST",
+            "url": "{{inventoryUrl}}/api/inventory/reservations/{{reservationId}}/release",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Repeat release — stock returns only once",
+          "request": {
+            "method": "POST",
+            "url": "{{inventoryUrl}}/api/inventory/reservations/{{reservationId}}/release",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read restored stock",
+          "request": {
+            "method": "GET",
+            "url": "{{inventoryUrl}}/api/inventory/{{productId}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected response status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Logout",
       "item": [
         {
           "name": "Logout — clears cookie",

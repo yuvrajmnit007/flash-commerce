@@ -12,7 +12,7 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:status": "prisma migrate status",
     "db:studio": "prisma studio --port 5557",
-    "test:integration": "node --env-file=.env --test tests/inventory.test.js"
+    "test:integration": "node --env-file=.env --test tests/*.test.js"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

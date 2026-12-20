@@ -1,4 +1,5 @@
 import { prisma } from '../db/prisma.js';
+import { HttpError, transaction } from '../db/transaction.js';
 
 if (!process.env.PRODUCT_SERVICE_URL) throw new Error('PRODUCT_SERVICE_URL is required.');
 const productBase = new URL(process.env.PRODUCT_SERVICE_URL);
@@ -36,10 +37,16 @@ export async function setInventory(req, res) {
     return res.status(503).json({ error: 'Product service unavailable.' });
   }
   // Absolute quantity: repeating PUT with 10 leaves quantity at 10, never 20.
-  const inventory = await prisma.inventory.upsert({
-    where: { productId },
-    create: { productId, availableQty: body.availableQty },
-    update: { availableQty: body.availableQty },
+  const inventory = await transaction(async tx => {
+    const current = await tx.inventory.findUnique({ where: { productId } });
+    if (current?.reservedQty > 0) {
+      throw new HttpError(409, 'Cannot reset stock while reservations hold units. Release or expire them first.');
+    }
+    return tx.inventory.upsert({
+      where: { productId },
+      create: { productId, availableQty: body.availableQty },
+      update: { availableQty: body.availableQty },
+    });
   });
   return res.json({ inventory });
 }

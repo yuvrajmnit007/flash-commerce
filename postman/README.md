@@ -24,7 +24,8 @@ Send requests individually in folder order:
 4. Admin check returns 200. Create product returns 201; its script saves productId in collection variables. List/get return 200. Remove a same-named environment variable if it overrides collection productId.
 5. Set stock returns 200; read stock returns 200. Send PUT twice: quantity remains 10. Negative quantity returns 400 and does not change stock.
 6. Cart: GET /api/cart, PUT /api/cart/items/{{productId}} with {"quantity":2}, then DELETE that item (204). Any logged-in user can use their own cart. No userId or price body needed.
-7. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
+7. Reservations folder: create with stored Idempotency-Key, replay, inspect, release, repeat release. Needs at least one available unit. Clear reservationKey only for a new attempt.
+8. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
 
 Do not run the whole collection automatically on the first attempt: manual role promotion is required, and repeated registration is expected to return 409. Repeated product POST creates another product.
 
@@ -59,7 +60,7 @@ For bodies select Body → raw → JSON. Examples are already in the collection.
 
 ## Inventory implementation explained
 
-- `prisma/schema.prisma`: one row per product. productId is the UUID primary key; availableQty is a whole number; updatedAt records the last write.
+- `prisma/schema.prisma`: one inventory row per product. productId is the UUID primary key; availableQty/reservedQty track free/held units; updatedAt records the last write. Reservation rows track owner, key, quantity, status and expiry.
 - `prisma/migrations/.../migration.sql`: PostgreSQL table and quantity CHECK constraint. Application operations use Prisma. Migration SQL is schema history, not an alternative application data layer.
 - `db/prisma.js`: inventory's own Prisma client/pool, at most 5 connections.
 - `middleware/requireAdmin.js`: forwards the login cookie to auth /me. Missing/invalid session → 401; CUSTOMER → 403; auth unavailable → 503. No JWT secret is copied to inventory.
@@ -69,7 +70,7 @@ For bodies select Body → raw → JSON. Examples are already in the collection.
 - `scripts/setup-db.js`: local bootstrap creates flash_commerce_inventory on the existing PostgreSQL instance and writes an ignored .env only if missing. Existing differing DATABASE_URL is not overwritten.
 - `tests/inventory.test.js`: temporary users/product/stock verify permissions, repeat PUT, zero quantity, validation, database constraint and upstream outages. Fixtures are removed.
 
-No cross-database foreign key: product owns catalog data; inventory checks product existence through HTTP. Product deletion is not implemented yet; adding it will require lifecycle coordination. Concurrent admin PUTs use last-write-wins. This is stock administration, not a reservation or checkout algorithm. Stock reads are snapshots, not purchase guarantees. Before checkout, add atomic reservation/release logic so simultaneous buyers cannot oversell.
+No cross-database foreign key: product owns catalog data; inventory checks product existence through HTTP. Product deletion is not implemented yet; adding it will require lifecycle coordination. Concurrent admin PUTs use last-write-wins when no holds exist; outstanding reserved units block absolute reset. This is stock administration, not a reservation or checkout algorithm. Stock reads are snapshots, not purchase guarantees. Atomic single-product reservation/release is now available; checkout must integrate it before accepting purchases.
 
 ## Where inventory .env values come from
 
@@ -84,4 +85,23 @@ No new external keys are needed. If ports change, update these URLs and Postman 
 
 To view inventory rows: run `npm run db:studio` inside inventory-service and open http://localhost:5557. Product Studio uses 5556; auth uses 5555. Studio ports are different from API ports.
 
-Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Remaining: reservation/release, checkout/orders, payment, events/cache, gateway/containerization, frontend and deployment.
+Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Remaining: multi-item checkout/confirmation, checkout/orders, payment, events/cache, gateway/containerization, frontend and deployment.
+
+
+## Reservation APIs (added 2026-12-20)
+
+All require login cookie; only the owner can read/release a hold (other users get 404).
+
+| Method | Path on inventoryUrl | Body / headers | Success |
+| --- | --- | --- | --- |
+| POST | /api/inventory/reservations | {"productId":"{{productId}}","quantity":1}; Idempotency-Key: {{reservationKey}} | 201 new; 200 replay |
+| GET | /api/inventory/reservations/{{reservationId}} | None | 200 |
+| POST | /api/inventory/reservations/{{reservationId}}/release | None | 200 |
+
+Collection creates a UUID reservationKey only when empty; it saves reservationId after success. Keep the key unchanged for retries. Same user/key with different quantity/product → 409. Same key after release/expiry returns the old reservation, never a new hold. Clear reservationKey for a genuinely new attempt. Remove same-named environment variables if they shadow collection variables.
+
+Quantity 1–100; missing/invalid key 400; insufficient stock 409; missing inventory 404. Successful hold moves quantity from availableQty to reservedQty. GET stock now includes reservedQty. Admin absolute PUT during outstanding holds returns 409. Do not change inventory counters directly in Studio.
+
+Default expiry 300 seconds, worker interval 5000 milliseconds, 100-row batches. For manual expiry practice optionally set RESERVATION_TTL_SECONDS=15 in inventory .env, restart inventory, clear reservationKey, create a fresh hold and wait about 20 seconds under light local load. Existing holds keep their saved expiry. Restore 300 afterwards. An owner GET also expires an overdue hold. A request on terminal hold returns terminal status; no repeated stock restoration.
+
+See [Hinglish lesson](../docs/revision/RESERVATIONS-HINGLISH.md). Reservation is a temporary hold, not payment/order confirmation. Cart still does not reserve stock automatically.
