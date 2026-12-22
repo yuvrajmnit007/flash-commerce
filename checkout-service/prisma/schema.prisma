@@ -1,0 +1,50 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrderStatus {
+  DRAFT
+  RESERVING
+  RESERVED
+  CANCELLING
+  STOCK_FAILED
+  EXPIRED
+  CANCELLED
+}
+
+model Order {
+  id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String      @map("user_id") @db.Uuid
+  idempotencyKey   String      @map("idempotency_key") @db.Uuid
+  status           OrderStatus @default(DRAFT)
+  currency         String      @default("INR") @db.VarChar(3)
+  subtotal         Decimal     @db.Decimal(18, 2)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reserveStartedAt DateTime?   @map("reserve_started_at") @db.Timestamptz(3)
+  holdExpiresAt    DateTime?   @map("hold_expires_at") @db.Timestamptz(3)
+  items            OrderItem[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt, id])
+  @@index([status, updatedAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  orderId   String  @map("order_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  title     String  @db.VarChar(200)
+  unitPrice Decimal @map("unit_price") @db.Decimal(12, 2)
+  quantity  Int
+  lineTotal Decimal @map("line_total") @db.Decimal(18, 2)
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([orderId, productId])
+  @@map("order_items")
+}

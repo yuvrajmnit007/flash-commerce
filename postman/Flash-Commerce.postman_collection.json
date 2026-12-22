@@ -52,6 +52,21 @@
       "key": "reservationId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "checkoutUrl",
+      "value": "http://127.0.0.1:5004",
+      "type": "string"
+    },
+    {
+      "key": "orderKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderId",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -211,6 +226,44 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Expected status 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Checkout health",
+          "request": {
+            "method": "GET",
+            "url": "{{checkoutUrl}}/health",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Checkout ready",
+          "request": {
+            "method": "GET",
+            "url": "{{checkoutUrl}}/ready",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
                 ]
               }
             }
@@ -855,7 +908,334 @@
       ]
     },
     {
-      "name": "7. Logout",
+      "name": "7. Checkout, reserve and cancel",
+      "description": "New order ke liye orderKey blank karo. Draft create ke baad reserve se saare items temporarily hold hote hain. Cancel ya expiry par units wapas aate hain. Payment pending hai.",
+      "item": [
+        {
+          "name": "Ensure cart item for checkout",
+          "request": {
+            "method": "PUT",
+            "url": "{{cartUrl}}/api/cart/items/{{productId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview trusted subtotal",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/preview",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create or replay draft",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/orders",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{orderKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"orderKey\")) pm.collectionVariables.set(\"orderKey\", pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if ([200,201].includes(pm.response.code)) pm.collectionVariables.set(\"orderId\", pm.response.json().order.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay draft",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/orders",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{orderKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my orders",
+          "request": {
+            "method": "GET",
+            "url": "{{checkoutUrl}}/api/checkout/orders?page=1&limit=20",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get my order",
+          "request": {
+            "method": "GET",
+            "url": "{{checkoutUrl}}/api/checkout/orders/{{orderId}}",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject client supplied total",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/preview",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subtotal\": \"0.01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reserve stock for the order",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/orders/{{orderId}}/reserve",
+            "header": [],
+            "description": "Body none. Existing order ID makes retries safe. Skip Folder 05 holds or release them first. Check holdExpiresAt. For a fresh order clear orderKey and create a new draft."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Reserved\", () => pm.expect(pm.response.json().order.status).to.eql(\"RESERVED\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read stock before deadline",
+          "request": {
+            "method": "GET",
+            "url": "{{inventoryUrl}}/api/inventory/{{productId}}",
+            "header": [],
+            "description": "Observe availableQty and reservedQty for this product."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel order",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/orders/{{orderId}}/cancel",
+            "header": [],
+            "description": "Cancel on time gives CANCELLED. Deadline beet gayi toh EXPIRED milega. Dono cases mein stock ek baar restore hota hai."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Repeat cancel",
+          "request": {
+            "method": "POST",
+            "url": "{{checkoutUrl}}/api/checkout/orders/{{orderId}}/cancel",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Check stock after cancel or expiry",
+          "request": {
+            "method": "GET",
+            "url": "{{inventoryUrl}}/api/inventory/{{productId}}",
+            "header": [],
+            "description": "Observe availableQty and reservedQty for this product."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. Logout",
       "item": [
         {
           "name": "Logout — clears cookie",

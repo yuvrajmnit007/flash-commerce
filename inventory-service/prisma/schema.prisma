@@ -8,11 +8,12 @@ datasource db {
 }
 
 model Inventory {
-  productId    String        @id @map("product_id") @db.Uuid
-  availableQty Int           @default(0) @map("available_qty")
-  reservedQty  Int           @default(0) @map("reserved_qty")
+  productId    String          @id @map("product_id") @db.Uuid
+  availableQty Int             @default(0) @map("available_qty")
+  reservedQty  Int             @default(0) @map("reserved_qty")
   reservations Reservation[]
-  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  orderItems   OrderHoldItem[]
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("inventory")
 }
@@ -39,4 +40,33 @@ model Reservation {
   @@index([status, expiresAt])
   @@index([productId])
   @@map("reservations")
+}
+
+enum HoldStatus {
+  ACTIVE
+  RELEASED
+  EXPIRED
+  REJECTED
+}
+
+model OrderHold {
+  orderId   String          @id @map("order_id") @db.Uuid
+  status    HoldStatus
+  expiresAt DateTime?       @map("expires_at") @db.Timestamptz(3)
+  items     OrderHoldItem[]
+
+  @@index([status, expiresAt])
+  @@map("order_holds")
+}
+
+model OrderHoldItem {
+  orderId   String    @map("order_id") @db.Uuid
+  productId String    @map("product_id") @db.Uuid
+  quantity  Int
+  hold      OrderHold @relation(fields: [orderId], references: [orderId], onDelete: Cascade)
+  inventory Inventory @relation(fields: [productId], references: [productId], onDelete: Restrict)
+
+  @@id([orderId, productId])
+  @@index([productId])
+  @@map("order_hold_items")
 }

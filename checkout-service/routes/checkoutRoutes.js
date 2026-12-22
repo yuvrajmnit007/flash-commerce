@@ -1,0 +1,12 @@
+import { Router } from 'express';
+import { requireAuth } from '../middleware/requireAuth.js';
+import { preview, createOrder, listOrders, getOrder, reserveOrder, cancelOrder } from '../controllers/checkoutController.js';
+const router = Router();
+router.use(requireAuth);
+router.post('/preview', preview);
+router.post('/orders', createOrder);
+router.get('/orders', listOrders);
+router.get('/orders/:id', getOrder);
+router.post('/orders/:id/reserve', reserveOrder);
+router.post('/orders/:id/cancel', cancelOrder);
+export default router;

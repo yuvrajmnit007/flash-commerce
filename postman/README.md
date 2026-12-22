@@ -2,10 +2,11 @@
 
 ## Start the services
 
-Use four terminals. In each service directory run `npm run dev`.
+Use five terminals (or node scripts/run-all.mjs from project root). In each service directory run `npm run dev`.
 - auth-service: http://127.0.0.1:5000
 - product-service: http://127.0.0.1:5001
 - cart-service: http://127.0.0.1:5002
+- checkout-service: http://127.0.0.1:5004
 - inventory-service: http://127.0.0.1:5003
 
 If PostgreSQL is stopped, first run `npm run db:start` inside auth-service.
@@ -25,7 +26,8 @@ Send requests individually in folder order:
 5. Set stock returns 200; read stock returns 200. Send PUT twice: quantity remains 10. Negative quantity returns 400 and does not change stock.
 6. Cart: GET /api/cart, PUT /api/cart/items/{{productId}} with {"quantity":2}, then DELETE that item (204). Any logged-in user can use their own cart. No userId or price body needed.
 7. Reservations folder: create with stored Idempotency-Key, replay, inspect, release, repeat release. Needs at least one available unit. Clear reservationKey only for a new attempt.
-8. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
+8. Checkout folder: restore an item to cart, preview, create/replay draft, list/detail, reserve, check stock and cancel. No payment occurs.
+9. Logout returns 200; subsequent /me returns 401. Log in again before more admin requests.
 
 Do not run the whole collection automatically on the first attempt: manual role promotion is required, and repeated registration is expected to return 409. Repeated product POST creates another product.
 
@@ -70,7 +72,7 @@ For bodies select Body → raw → JSON. Examples are already in the collection.
 - `scripts/setup-db.js`: local bootstrap creates flash_commerce_inventory on the existing PostgreSQL instance and writes an ignored .env only if missing. Existing differing DATABASE_URL is not overwritten.
 - `tests/inventory.test.js`: temporary users/product/stock verify permissions, repeat PUT, zero quantity, validation, database constraint and upstream outages. Fixtures are removed.
 
-No cross-database foreign key: product owns catalog data; inventory checks product existence through HTTP. Product deletion is not implemented yet; adding it will require lifecycle coordination. Concurrent admin PUTs use last-write-wins when no holds exist; outstanding reserved units block absolute reset. This is stock administration, not a reservation or checkout algorithm. Stock reads are snapshots, not purchase guarantees. Atomic single-product reservation/release is now available; checkout must integrate it before accepting purchases.
+No cross-database foreign key: product owns catalog data; inventory checks product existence through HTTP. Product deletion is not implemented yet; adding it will require lifecycle coordination. Concurrent admin PUTs use last-write-wins when no holds exist; outstanding reserved units block absolute reset. This is stock administration, not a reservation or checkout algorithm. Stock reads are snapshots, not purchase guarantees. Atomic single-product reservation/release is now available; checkout uses a separate order hold for all lines together.
 
 ## Where inventory .env values come from
 
@@ -85,7 +87,7 @@ No new external keys are needed. If ports change, update these URLs and Postman 
 
 To view inventory rows: run `npm run db:studio` inside inventory-service and open http://localhost:5557. Product Studio uses 5556; auth uses 5555. Studio ports are different from API ports.
 
-Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Remaining: multi-item checkout/confirmation, checkout/orders, payment, events/cache, gateway/containerization, frontend and deployment.
+Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Multi-item checkout holds are available. Remaining work includes confirmation, payment, events/cache, gateway/containerization, frontend and deployment.
 
 
 ## Reservation APIs (added 2026-12-20)
@@ -105,3 +107,13 @@ Quantity 1–100; missing/invalid key 400; insufficient stock 409; missing inven
 Default expiry 300 seconds, worker interval 5000 milliseconds, 100-row batches. For manual expiry practice optionally set RESERVATION_TTL_SECONDS=15 in inventory .env, restart inventory, clear reservationKey, create a fresh hold and wait about 20 seconds under light local load. Existing holds keep their saved expiry. Restore 300 afterwards. An owner GET also expires an overdue hold. A request on terminal hold returns terminal status; no repeated stock restoration.
 
 See [Hinglish lesson](../docs/revision/RESERVATIONS-HINGLISH.md). Reservation is a temporary hold, not payment/order confirmation. Cart still does not reserve stock automatically.
+
+
+## Checkout drafts (2026-12-21)
+
+See [all curl commands](../scripts/API-COMMANDS.md) and [checkout contract](../checkout-service/README.md). Collection has checkoutUrl, orderKey and orderId. First draft request creates a key once, then saves orderId. Clear orderKey only for a new draft attempt. Same key preserves original snapshot, including CANCELLED status. All checkout APIs require login; bodies empty/{}; client total rejected. Demo credentials are in the curl guide; collection login variables can be changed to those accounts without registering again.
+
+
+## Order stock
+
+After creating a fresh draft, send `POST {{checkoutUrl}}/api/checkout/orders/{{orderId}}/reserve` with no body. Only the login cookie is needed. Use the same order ID if retrying. The response returns RESERVED and holdExpiresAt. Check stock, cancel before expiry, then check stock again. Price mismatch or insufficient stock returns 409. A new order needs a new orderKey. If inventory times out check the same order for recovery. Checkout uses its own internal secret, which must stay out of Postman.
