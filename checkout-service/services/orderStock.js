@@ -3,7 +3,8 @@ import { HttpError, priceItems } from './snapshot.js';
 
 export const withItems = {
   items: { orderBy: { productId: 'asc' } },
-  payment: { select: { status: true, gatewayOrderId: true, gatewayPaymentId: true, gatewayRefundId: true } },
+  payment: { select: { status: true, gatewayOrderId: true, gatewayPaymentId: true, gatewayRefundId: true,
+    amountPaise: true, refundAmountPaise: true } },
 };
 const inventory = process.env.INVENTORY_SERVICE_URL;
 const secret = process.env.ORDER_HOLD_SECRET;

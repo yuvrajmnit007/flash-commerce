@@ -220,7 +220,7 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
       await counters(quantities, zero);
       await stop(checkoutServer);
       checkoutServer = await startCheckout(credentials);
-      await inner.test('Razorpay capture, refund recovery, webhooks, rejection, concurrent admin requests and one stock sale', () =>
+      await inner.test('Razorpay capture, full and partial refunds, recovery, webhooks, competing amounts and one stock sale', () =>
         paymentFlow({ draft, action, read, counters, quantities, zero, a, b, request, base, stockDb, prisma, credentials,
           promoteAdmin: () => authDb.user.update({ where: { id: users[1].id }, data: { role: 'ADMIN' } }),
           inventoryDown: () => stop(inventoryServer), inventoryUp: async () => { inventoryServer = await startInventory(); } }));

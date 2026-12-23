@@ -1,7 +1,9 @@
 import { prisma } from '../db/prisma.js';
 import { buildSnapshot, HttpError, uuid } from '../services/snapshot.js';
 import { changeStock, reconcile, withItems } from '../services/orderStock.js';
+import { refundTotals } from '../services/refunds.js';
 const serialize = order => ({ ...order, subtotal: order.subtotal.toFixed(2),
+  payment: order.payment ? { ...order.payment, ...refundTotals(order.payment) } : null,
   items: order.items.map(item => ({ ...item, unitPrice: item.unitPrice.toFixed(2), lineTotal: item.lineTotal.toFixed(2) })) });
 function emptyBody(req) {
   if (req.body !== undefined && (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' || Object.keys(req.body).length)) {

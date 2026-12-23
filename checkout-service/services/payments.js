@@ -1,6 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { HttpError } from './snapshot.js';
 import { reconcile, withItems } from './orderStock.js';
+import { refundTotals } from './refunds.js';
 import { testKey, createGatewayOrder, findGatewayOrder, fetchPayment, listPayments } from './razorpay.js';
 
 export const paymentIdPattern = /^pay_[a-zA-Z0-9]{1,76}$/;
@@ -61,7 +62,8 @@ export async function startPayment(order) {
 
 export async function paymentResult(id) {
   const saved = await prisma.payment.findUniqueOrThrow({ where: { id }, include: paymentWithOrder });
-  return { orderStatus: saved.order.status, paymentStatus: saved.status };
+  return { orderStatus: saved.order.status, paymentStatus: saved.status,
+    ...(saved.refundAmountPaise != null ? refundTotals(saved) : {}) };
 }
 
 async function resume(payment) {

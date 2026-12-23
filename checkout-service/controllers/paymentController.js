@@ -2,7 +2,7 @@ import { prisma } from '../db/prisma.js';
 import { HttpError, uuid } from '../services/snapshot.js';
 import { startPayment, requireActive, recordPayment, syncPayment, paymentIdPattern } from '../services/payments.js';
 import { testKey, verifyCheckoutSignature, verifyWebhookSignature } from '../services/razorpay.js';
-import { resolveRefund, handleRefundEvent } from '../services/refunds.js';
+import { resolveRefund, handleRefundEvent, parseRefundBody, refundTotals } from '../services/refunds.js';
 
 function validateRequest(req) {
   if (!uuid.test(req.params.id)) throw new HttpError(400, 'Invalid order ID.');
@@ -34,9 +34,10 @@ export async function sync(req, res) {
 
 export async function submitRefund(req, res) {
   if (req.user.role !== 'ADMIN') throw new HttpError(403, 'Admin access required.');
-  if (!req.is('application/json') || !req.body) throw new HttpError(400, 'Send an empty JSON object.');
-  validateRequest(req);
-  const result = await resolveRefund(req.params.id, { actor: req.user.id });
+  if (!uuid.test(req.params.id)) throw new HttpError(400, 'Invalid order ID.');
+  if (!req.is('application/json')) throw new HttpError(400, 'Send a JSON object.');
+  const amountPaise = parseRefundBody(req.body);
+  const result = await resolveRefund(req.params.id, { actor: req.user.id, amountPaise });
   res.status(result.paymentStatus === 'REFUND_PENDING' ? 202 : 200).json(result);
 }
 
@@ -55,13 +56,13 @@ export async function refundQueue(req, res) {
   const rows = await prisma.payment.findMany({
     where: { status: { in: ['REVIEW', 'REFUND_PENDING', 'REFUND_FAILED'] },
       ...(after ? { orderId: { gt: after } } : {}) },
-    select: { orderId: true, status: true, amountPaise: true, gatewayRefundId: true, updatedAt: true,
+    select: { orderId: true, status: true, amountPaise: true, refundAmountPaise: true, gatewayRefundId: true, updatedAt: true,
       order: { select: { status: true, currency: true } } },
     orderBy: { orderId: 'asc' }, take: 26,
   });
-  const items = rows.slice(0, 25).map(({ orderId, status, amountPaise, gatewayRefundId, updatedAt, order }) => ({
-    orderId, paymentStatus: status, amountPaise: Number(amountPaise), gatewayRefundId, updatedAt,
-    orderStatus: order.status, currency: order.currency,
+  const items = rows.slice(0, 25).map(p => ({
+    orderId: p.orderId, paymentStatus: p.status, ...refundTotals(p), gatewayRefundId: p.gatewayRefundId,
+    updatedAt: p.updatedAt, orderStatus: p.order.status, currency: p.order.currency,
   }));
   res.json({ items, next: rows.length > 25 ? items.at(-1).orderId : null });
 }
@@ -121,6 +122,7 @@ export async function paymentPage(req, res) {
               message.textContent = data.orderStatus === 'CONFIRMED' ? 'Payment verified. Order confirmed.' :
                 data.paymentStatus === 'REVIEW' ? 'Payment captured but stock hold closed. Do not pay again. Contact support for refund review.' :
                 data.paymentStatus === 'REFUNDED' ? 'Test payment refunded. This order is closed.' :
+                data.paymentStatus === 'PARTIALLY_REFUNDED' ? 'Test payment partially refunded. Check your order for the amount.' :
                 data.paymentStatus === 'REFUND_PENDING' ? 'Refund pending. Do not pay again.' :
                 data.paymentStatus === 'REFUND_FAILED' ? 'Refund failed. Contact support.' :
                 'Confirmation pending. Check the same order in Postman.';

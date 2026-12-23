@@ -11,7 +11,7 @@ Local API port 5004; Prisma Studio port 5559. Run `npm run dev`. Initial depende
 - Deduplicates committed drafts by (userId, Idempotency-Key); repeat returns original snapshot.
 - Lists/reads only own orders; repeated cancellation stays CANCELLED.
 
-A draft can include an out-of-stock product. Reserve explicitly to validate each saved unit price and hold all lines together. Subtotal covers items only. Shipping, tax, partial refunds and automatic cart clearing remain pending.
+A draft can include an out-of-stock product. Reserve explicitly to validate each saved unit price and hold all lines together. Subtotal covers items only. Shipping, tax, multiple refunds and automatic cart clearing remain pending.
 
 For a new local installation first set up both service databases, generate their clients and apply migrations. Run `npm run holds:setup` from checkout-service after both .env files exist. Restart checkout and inventory to load their shared key. Practice launcher overrides the inventory address to port 5203.
 
@@ -97,12 +97,12 @@ Checkout and inventory commit independently. There is no cross-service database 
 
 Payment coverage uses a [test-only gateway stub](tests/razorpay-stub.js) and real local service databases. On capture, checkout persists CAPTURED and CONFIRMING. A retryable internal POST /internal/order-holds/:id/consume converts an active hold to CONSUMED, then checkout saves COMPLETED and CONFIRMED. A late capture after cancellation or expiry goes to REVIEW. Never retry payment blindly. Refund creation needs admin approval. Reconciliation of unresolved gateway creates is pending. See the [Hinglish walkthrough](../docs/revision/PAYMENTS-HINGLISH.md).
 
-## Full Test Mode refunds for closed orders
+## Full and partial Test Mode refunds for closed orders
 
 | Method | Path | Contract |
 | --- | --- | --- |
 | GET | /api/checkout/refunds | Admin queue for REVIEW, REFUND_PENDING and REFUND_FAILED. Optional after cursor |
-| POST | /api/checkout/orders/:id/refund | Admin only. Send JSON {}. Rechecks captured INR payment first. Returns 202 while pending |
+| POST | /api/checkout/orders/:id/refund | Admin only. Send `{"amount":"586.04"}` for a custom INR refund or `{}` for the full capture. Rechecks captured INR payment first. Returns 202 while pending |
 | POST | /api/checkout/orders/:id/refund/sync | Owner or admin. Empty body. Checks provider without submitting a refund |
 
-[Refund logic](services/refunds.js) uses one full refund per expired or cancelled order. A definite rejection leaves REVIEW. A lost response stays pending for reconciliation. No automatic resubmission. [Worker](workers/recoverRefunds.js) checks pending records at startup and every 30 seconds. Enable refund.created, refund.processed and refund.failed on the same signed Razorpay webhook. [Postman steps and failure cases](../docs/revision/REFUNDS-HINGLISH.md).
+[Refund logic](services/refunds.js) supports one final full or partial refund per eligible expired or cancelled order. The optional amount is a positive INR decimal string with at most two fractional digits. It cannot exceed the original capture. A different amount for a pending or processed request returns 409. The original amount, requested amount and confirmed refund appear as amountPaise, refundAmountPaise and refundedPaise. After processing, retainedPaise is the gross difference. It does not represent gateway fees or merchant net earnings. A smaller refund sets PARTIALLY_REFUNDED. A definite rejection leaves REVIEW. A lost response stays pending for reconciliation. No automatic resubmission. [Worker](workers/recoverRefunds.js) checks pending records at startup and every 30 seconds. Enable refund.created, refund.processed and refund.failed on the same signed Razorpay webhook. [Postman steps and failure cases](../docs/revision/REFUNDS-HINGLISH.md).

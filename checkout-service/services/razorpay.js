@@ -62,7 +62,7 @@ export async function findGatewayOrder(receipt) {
 export const fetchPayment = id => call('payments/' + encodeURIComponent(id));
 export const listPayments = id => call('orders/' + encodeURIComponent(id) + '/payments');
 export const listRefunds = id => call('payments/' + encodeURIComponent(id) + '/refunds');
-// One full refund per local order. Every retry has identical content and key.
+// The amount and key are committed together before the first gateway request.
 export const createRefund = payment => call('payments/' + encodeURIComponent(payment.gatewayPaymentId) + '/refund', {
-  amount: Number(payment.amountPaise), speed: 'normal', receipt: payment.orderId,
-}, payment.orderId);
+  amount: Number(payment.refundAmountPaise), speed: 'normal', receipt: payment.refundKey,
+}, payment.refundKey);

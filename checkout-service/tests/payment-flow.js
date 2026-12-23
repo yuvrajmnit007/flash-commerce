@@ -72,6 +72,7 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   await counters(quantities, zero);
 
   const refund = orderId => action(orderId, 'refund', b);
+  const custom = (orderId, amount, actor = b) => request('POST', '/orders/' + orderId + '/refund', actor, { amount });
   const queue = () => request('GET', '/refunds', b);
   assert.equal((await queue()).status, 403);
   assert.equal((await action(id, 'refund')).status, 403);
@@ -80,7 +81,11 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   const admin = await promoteAdmin();
   assert.ok((await (await queue()).json()).items.some(item => item.orderId === id && item.amountPaise === 3240));
   assert.equal((await request('GET', '/refunds?after=invalid', b)).status, 400);
-  assert.equal((await request('POST', '/orders/' + id + '/refund', b, { amount: 1 })).status, 400);
+  assert.equal((await custom(id, '31.05', a)).status, 403);
+  for (const input of [1, null, false, {}, '0.00', '-1', '0.001', '32.41', '1e1', '', ' 1', 'NaN']) {
+    assert.equal((await custom(id, input)).status, 400);
+  }
+  assert.equal((await request('POST', '/orders/' + id + '/refund', b, { fee: '1.00' })).status, 400);
   const pending = await refund(id);
   assert.equal(pending.status, 202);
   const initial = await pending.json();
@@ -95,6 +100,8 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   assert.equal((await refundEvent('refund.processed', firstPayment)).status, 204);
   const done = await (await action(id, 'refund/sync')).json();
   assert.equal(done.paymentStatus, 'REFUNDED');
+  assert.equal(done.refundedPaise, 3240);
+  assert.equal(done.retainedPaise, 0);
   assert.equal(done.gatewayRefundId, initial.gatewayRefundId);
   assert.deepEqual(await (await refund(id)).json(), done);
   assert.equal((await webhook(session)).status, 204);
@@ -131,6 +138,42 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   assert.equal((await refund(rejected)).status, 502);
   assert.equal((await read(rejected)).payment.status, 'REVIEW');
   assert.equal((await read(rejected)).payment.gatewayRefundId, null);
+  // A definite rejection leaves the admin free to make a corrected request.
+  assert.equal((await custom(rejected, '31.05')).status, 202);
+  const corrected = await prisma.payment.findUniqueOrThrow({ where: { orderId: rejected } });
+  assert.notEqual(corrected.refundKey, rejected);
+  assert.equal(corrected.refundAmountPaise, 3105n);
+  assert.equal((await (await action(rejected, 'refund/sync')).json()).paymentStatus, 'PARTIALLY_REFUNDED');
+  const lessFee = await lateCapture('Custom');
+  const customResponse = await custom(lessFee, '31.05');
+  assert.equal(customResponse.status, 202);
+  const pendingCustom = await customResponse.json();
+  assert.equal(pendingCustom.refundAmountPaise, 3105);
+  assert.equal(pendingCustom.refundedPaise, 0);
+  assert.equal(pendingCustom.retainedPaise, null);
+  assert.equal((await refund(lessFee)).status, 409);
+  assert.equal((await custom(lessFee, '31.06')).status, 409);
+  const pendingPayment = (await read(lessFee)).payment;
+  assert.equal((await refundEvent('refund.processed', pendingPayment)).status, 204);
+  const saved = await read(lessFee);
+  assert.equal(saved.status, 'CANCELLED');
+  assert.equal(saved.payment.status, 'PARTIALLY_REFUNDED');
+  assert.equal(saved.payment.refundedPaise, 3105);
+  assert.equal(saved.payment.retainedPaise, 135);
+  assert.equal(saved.payment.refundKey, undefined);
+  assert.equal((await (await custom(lessFee, '31.05')).json()).gatewayRefundId, pendingCustom.gatewayRefundId);
+  assert.equal((await (await sync(lessFee)).json()).retainedPaise, 135);
+  assert.equal((await refund(lessFee)).status, 409);
+  const lost = await lateCapture('Lost');
+  assert.equal((await custom(lost, '31.05')).status, 503);
+  assert.equal((await custom(lost, '30')).status, 409);
+  const found = await (await action(lost, 'refund/sync')).json();
+  assert.equal(found.paymentStatus, 'PARTIALLY_REFUNDED');
+  assert.equal(found.retainedPaise, 135);
+  const competing = await lateCapture('Compete');
+  const attempts = await Promise.all([custom(competing, '30'), custom(competing, '31.05')]);
+  assert.deepEqual(attempts.map(r => r.status).sort(), [202, 409]);
+  assert.equal((await (await action(competing, 'refund/sync')).json()).paymentStatus, 'PARTIALLY_REFUNDED');
   const failed = await lateCapture('Fail');
   assert.equal((await refund(failed)).status, 202);
   assert.equal((await refundEvent('refund.failed', (await read(failed)).payment)).status, 204);

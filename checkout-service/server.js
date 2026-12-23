@@ -21,7 +21,7 @@ app.get('/ready', async (req, res) => {
   try {
     await prisma.order.findFirst({ select: { id: true, holdExpiresAt: true } });
     await prisma.orderItem.findFirst({ select: { orderId: true } });
-    await prisma.payment.findFirst({ select: { id: true, gatewayRefundId: true, refundRequestedBy: true } });
+    await prisma.payment.findFirst({ select: { id: true, gatewayRefundId: true, refundRequestedBy: true, refundAmountPaise: true, refundKey: true } });
     res.json({ status: 'ready', database: 'connected' });
   } catch {
     res.status(503).json({ status: 'not_ready', database: 'unavailable' });

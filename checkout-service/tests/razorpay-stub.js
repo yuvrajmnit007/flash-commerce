@@ -36,14 +36,17 @@ globalThis.fetch = async (url, options) => {
     const body = JSON.parse(options.body);
     assert.equal(options.method, 'POST');
     assert.equal(options.headers['X-Refund-Idempotency'], body.receipt);
-    assert.equal(body.amount, 3240);
+    if (payment.endsWith('Custom') || payment.endsWith('Lost')) assert.equal(body.amount, 3105);
+    else if (payment.endsWith('Compete')) assert.ok([3000, 3105].includes(body.amount));
+    else if (payment.endsWith('Reject')) assert.ok([3240, 3105].includes(body.amount));
+    else assert.equal(body.amount, 3240);
     assert.equal(body.speed, 'normal');
     assert(!refunds.has(payment), 'No duplicate refund POST');
-    if (payment.endsWith('Reject')) return Response.json({ error: { description: 'invalid request sent' } }, { status: 400 });
+    if (payment.endsWith('Reject') && body.amount === 3240) return Response.json({ error: { description: 'invalid request sent' } }, { status: 400 });
     const refund = { id: 'rfnd_' + payment.slice(4), payment_id: payment, amount: body.amount,
       currency: 'INR', status: 'pending' };
     refunds.set(payment, refund);
-    if (refunds.size === 2) throw new Error('Lost refund response');
+    if (refunds.size === 2 || payment.endsWith('Lost')) throw new Error('Lost refund response');
     return Response.json(refund);
   }
   const id = path.split('/').at(-1);

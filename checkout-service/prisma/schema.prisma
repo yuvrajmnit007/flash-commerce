@@ -59,6 +59,7 @@ enum PaymentStatus {
   COMPLETED
   REVIEW
   REFUND_PENDING
+  PARTIALLY_REFUNDED
   REFUNDED
   REFUND_FAILED
 }
@@ -70,6 +71,8 @@ model Payment {
   gatewayPaymentId  String?       @unique @map("gateway_payment_id") @db.VarChar(80)
   gatewayRefundId   String?       @unique @map("gateway_refund_id") @db.VarChar(80)
   refundRequestedBy String?       @map("refund_requested_by") @db.Uuid
+  refundAmountPaise BigInt?       @map("refund_amount_paise")
+  refundKey         String?       @unique @map("refund_key") @db.Uuid
   amountPaise       BigInt        @map("amount_paise")
   status            PaymentStatus @default(CREATING)
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
