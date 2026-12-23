@@ -1,10 +1,12 @@
 ## Current 5200–5204 practice flow
 
-[Postman import](Health-to-Payment.postman_collection.json) · [All 48 requests with bodies and curl commands](ALL-REQUESTS.md)
+[Postman import](Health-to-Payment.postman_collection.json) · [All 50 requests with bodies and curl commands](ALL-REQUESTS.md)
+
+For [order events](../docs/revision/OUTBOX-HINGLISH.md), use a fresh order. Step 37 saves `fcOrder`. Steps 38a and 45a call `GET http://127.0.0.1:5204/api/checkout/orders/{{fcOrder}}/events` with the same customer cookie and no body. Expect one draft event after replay and one additional confirmation event after successful checkout. PENDING means the event awaits publication.
 
 Use `node postman/check.mjs --health` first. If the servers are stopped, run `RESERVATION_TTL_SECONDS=300 node postman/start-practice.mjs` in a separate terminal. Use `node postman/check.mjs` for a guided run or send the numbered Postman requests manually. Both create fresh local data. Use one client throughout. Stop at step 43 for Test Mode checkout and continue only after browser success. Steps 14 and 48 are expected denials. The older collections below are separate exercises.
 
-For a closed order with a captured payment, follow the separate [refund and sync exercise](../docs/revision/REFUNDS-HINGLISH.md). For custom refunds send `{"amount":"586.04"}` as a JSON body in INR. An empty object requests a full refund. No refund is submitted by the 48-step collection.
+For a closed order with a captured payment, follow the separate [refund and sync exercise](../docs/revision/REFUNDS-HINGLISH.md). For custom refunds send `{"amount":"586.04"}` as a JSON body in INR. An empty object requests a full refund. The collection never submits a refund.
 
 The shared request definitions live in `practice-flow.mjs`. Regenerate the import and guide with `node postman/build-practice.mjs`.
 

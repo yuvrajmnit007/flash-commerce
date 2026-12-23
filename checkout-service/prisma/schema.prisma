@@ -20,23 +20,44 @@ enum OrderStatus {
 }
 
 model Order {
-  id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId           String      @map("user_id") @db.Uuid
-  idempotencyKey   String      @map("idempotency_key") @db.Uuid
-  status           OrderStatus @default(DRAFT)
-  currency         String      @default("INR") @db.VarChar(3)
-  subtotal         Decimal     @db.Decimal(18, 2)
-  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
-  reserveStartedAt DateTime?   @map("reserve_started_at") @db.Timestamptz(3)
-  holdExpiresAt    DateTime?   @map("hold_expires_at") @db.Timestamptz(3)
+  id               String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String        @map("user_id") @db.Uuid
+  idempotencyKey   String        @map("idempotency_key") @db.Uuid
+  status           OrderStatus   @default(DRAFT)
+  currency         String        @default("INR") @db.VarChar(3)
+  subtotal         Decimal       @db.Decimal(18, 2)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reserveStartedAt DateTime?     @map("reserve_started_at") @db.Timestamptz(3)
+  holdExpiresAt    DateTime?     @map("hold_expires_at") @db.Timestamptz(3)
   items            OrderItem[]
   payment          Payment?
+  events           OutboxEvent[]
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt, id])
   @@index([status, updatedAt])
   @@map("orders")
+}
+
+enum OrderEventType {
+  ORDER_DRAFTED
+  ORDER_CONFIRMED
+}
+
+model OutboxEvent {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId       String         @map("order_id") @db.Uuid
+  eventType     OrderEventType @map("event_type")
+  schemaVersion Int            @default(1) @map("schema_version")
+  payload       Json           @db.JsonB
+  occurredAt    DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  publishedAt   DateTime?      @map("published_at") @db.Timestamptz(3)
+  order         Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, eventType])
+  @@index([publishedAt, occurredAt, id])
+  @@map("outbox_events")
 }
 
 model OrderItem {

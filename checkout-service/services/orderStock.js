@@ -1,5 +1,6 @@
 import { prisma } from '../db/prisma.js';
 import { HttpError, priceItems } from './snapshot.js';
+import { confirmedEvent } from './outbox.js';
 
 export const withItems = {
   items: { orderBy: { productId: 'asc' } },
@@ -56,9 +57,13 @@ export async function reconcile(order) {
       const updated = await tx.order.updateMany({
         where: { id: order.id, status: 'CONFIRMING' }, data: { status: sold ? 'CONFIRMED' : 'EXPIRED' },
       });
-      if (updated.count) await tx.payment.update({
+      if (!updated.count) return; // Another callback or worker already committed this transition.
+      await tx.payment.update({
         where: { orderId: order.id }, data: { status: sold ? 'COMPLETED' : 'REVIEW' },
       });
+      // A failed insert must roll back CONFIRMED and COMPLETED. Recovery
+      // will see CONFIRMING and can safely retry inventory consumption.
+      if (sold) await tx.outboxEvent.create({ data: confirmedEvent(order) });
     });
     return prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: withItems });
   }

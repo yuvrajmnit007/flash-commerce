@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/requireAuth.js';
-import { preview, createOrder, listOrders, getOrder, reserveOrder, cancelOrder } from '../controllers/checkoutController.js';
+import { preview, createOrder, listOrders, getOrder, getOrderEvents, reserveOrder, cancelOrder } from '../controllers/checkoutController.js';
 import { initiate, sync, submitRefund, syncRefund, refundQueue } from '../controllers/paymentController.js';
 const router = Router();
 router.use(requireAuth);
@@ -9,6 +9,7 @@ router.post('/preview', preview);
 router.post('/orders', createOrder);
 router.get('/orders', listOrders);
 router.get('/orders/:id', getOrder);
+router.get('/orders/:id/events', getOrderEvents);
 router.post('/orders/:id/reserve', reserveOrder);
 router.post('/orders/:id/cancel', cancelOrder);
 router.post('/orders/:id/payment', initiate);

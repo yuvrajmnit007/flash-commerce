@@ -2,6 +2,7 @@ import { prisma } from '../db/prisma.js';
 import { buildSnapshot, HttpError, uuid } from '../services/snapshot.js';
 import { changeStock, reconcile, withItems } from '../services/orderStock.js';
 import { refundTotals } from '../services/refunds.js';
+import { draftedEvent } from '../services/outbox.js';
 const serialize = order => ({ ...order, subtotal: order.subtotal.toFixed(2),
   payment: order.payment ? { ...order.payment, ...refundTotals(order.payment) } : null,
   items: order.items.map(item => ({ ...item, unitPrice: item.unitPrice.toFixed(2), lineTotal: item.lineTotal.toFixed(2) })) });
@@ -23,10 +24,11 @@ export async function createOrder(req, res) {
   if (existing) return res.json({ order: serialize(existing), replayed: true });
   const snapshot = await buildSnapshot(req.headers.cookie);
   try {
-    // Nested create commits order + all its line snapshots in one DB transaction.
+    // Nested create commits the draft, its lines and the event together.
     const order = await prisma.order.create({ data: {
       userId: req.user.id, idempotencyKey: key.toLowerCase(), currency: snapshot.currency,
       subtotal: snapshot.subtotal, items: { create: snapshot.items },
+      events: { create: draftedEvent(snapshot) },
     }, include: withItems });
     return res.location(`/api/checkout/orders/${order.id}`).status(201).json({ order: serialize(order), replayed: false });
   } catch (error) {
@@ -54,6 +56,23 @@ export async function getOrder(req, res) {
   const current = order.status === 'RESERVED' ? await reconcile(order) : order;
   return res.json({ order: serialize(current) });
 }
+
+// Owner-only learning endpoint. Expose delivery metadata, never the internal payload.
+export async function getOrderEvents(req, res) {
+  if (!uuid.test(req.params.id)) throw new HttpError(400, 'Invalid order ID.');
+  const order = await prisma.order.findFirst({
+    where: { id: req.params.id, userId: req.user.id },
+    select: { id: true, events: {
+      orderBy: [{ occurredAt: 'asc' }, { eventType: 'asc' }],
+      select: { id: true, eventType: true, schemaVersion: true, occurredAt: true, publishedAt: true },
+    } },
+  });
+  if (!order) throw new HttpError(404, 'Order not found.');
+  res.json({ orderId: order.id, events: order.events.map(event => ({
+    ...event, status: event.publishedAt ? 'PUBLISHED' : 'PENDING',
+  })) });
+}
+
 async function updateStock(req, res, cancel) {
   emptyBody(req);
   if (!uuid.test(req.params.id)) throw new HttpError(400, 'Order ID must be a UUID.');

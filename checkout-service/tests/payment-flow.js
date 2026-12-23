@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import { checkPendingRefunds } from '../workers/recoverRefunds.js';
 
 export async function paymentFlow({ draft, action, read, counters, quantities, zero, a, b, request, base,
-  stockDb, prisma, credentials, inventoryDown, inventoryUp, promoteAdmin }) {
+  stockDb, prisma, credentials, inventoryDown, inventoryUp, promoteAdmin, restartCheckout }) {
   const sign = (payload, secret) => createHmac('sha256', secret).update(payload).digest('hex');
   const start = id => action(id, 'payment');
   const sync = id => action(id, 'payment/sync');
@@ -196,7 +196,19 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   assert.equal((await verify(ready)).status, 503);
   assert.equal((await read(sale)).status, 'CONFIRMING');
   assert.equal((await action(sale, 'cancel')).status, 409);
+  const confirmed = { orderId: sale, eventType: 'ORDER_CONFIRMED' };
+  assert.equal(await prisma.outboxEvent.count({ where: confirmed }), 0);
+  // Force the unique index to reject the confirmation insert for this test
+  // order. Inventory commits separately, but both checkout writes must roll back.
+  const conflict = await prisma.outboxEvent.create({ data: { ...confirmed, payload: { fixture: true } } });
   await inventoryUp();
+  assert.equal((await sync(sale)).status, 500);
+  const rolledBack = await read(sale);
+  assert.equal(rolledBack.status, 'CONFIRMING');
+  assert.equal(rolledBack.payment.status, 'CAPTURED');
+  assert.equal((await stockDb.orderHold.findUniqueOrThrow({ where: { orderId: sale } })).status, 'CONSUMED');
+  await prisma.outboxEvent.delete({ where: { id: conflict.id } });
+  await restartCheckout();
   const [callback, event, retry] = await Promise.all([verify(ready), webhook(ready), sync(sale)]);
   assert.equal(callback.status, 200);
   assert.equal(event.status, 204);
@@ -210,4 +222,20 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   assert.equal((await fetch(ready.paymentUrl)).status, 409);
   await counters(zero, zero);
   assert.equal(await prisma.payment.count({ where: { orderId: sale } }), 1);
+  const rows = await prisma.outboxEvent.findMany({ where: { orderId: sale }, orderBy: { eventType: 'asc' } });
+  assert.deepEqual(rows.map(row => row.eventType), ['ORDER_DRAFTED', 'ORDER_CONFIRMED']);
+  const saleOrder = await read(sale);
+  assert.deepEqual(rows[1].payload, {
+    userId: saleOrder.userId, draftCreatedAt: saleOrder.createdAt, subtotal: '32.40', currency: 'INR',
+    items: saleOrder.items.map(({ productId, quantity }) => ({ productId, quantity })),
+  });
+  const eventsUrl = '/orders/' + sale + '/events';
+  const events = await (await request('GET', eventsUrl, a)).json();
+  assert.deepEqual(events.events.map(e => e.id), rows.map(row => row.id));
+  assert.ok(events.events.every(e => e.status === 'PENDING' && !('payload' in e)));
+  await restartCheckout();
+  assert.deepEqual(await (await request('GET', eventsUrl, a)).json(), events);
+  assert.equal(await prisma.outboxEvent.count({ where: {
+    eventType: 'ORDER_CONFIRMED', order: { userId: saleOrder.userId },
+  } }), 1); // No confirmation on any of the failed, expired, cancelled or refunded orders.
 }

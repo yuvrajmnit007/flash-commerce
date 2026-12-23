@@ -1,6 +1,6 @@
 # Checkout · drafts, stock holds and Razorpay Test Mode
 
-Local API port 5004; Prisma Studio port 5559. Run `npm run dev`. Initial dependencies, local database, client generation and migration have been applied in this workspace.
+Local API port 5004, practice port 5204, Prisma Studio port 5559. Run `npm run dev`. Initial dependencies, local database, client generation and migration have been applied in this workspace.
 
 ## What this step does
 
@@ -10,6 +10,7 @@ Local API port 5004; Prisma Studio port 5559. Run `npm run dev`. Initial depende
 - Saves immutable order/line snapshots with status DRAFT, atomically through Prisma nested create.
 - Deduplicates committed drafts by (userId, Idempotency-Key); repeat returns original snapshot.
 - Lists/reads only own orders; repeated cancellation stays CANCELLED.
+- Saves ORDER_DRAFTED with the new order and ORDER_CONFIRMED with final payment and order status in their respective checkout transactions. Each event type occurs once per order. PENDING rows await a future publisher. Historical transitions are not backfilled. See the [outbox lesson](../docs/revision/OUTBOX-HINGLISH.md).
 
 A draft can include an out-of-stock product. Reserve explicitly to validate each saved unit price and hold all lines together. Subtotal covers items only. Shipping, tax, multiple refunds and automatic cart clearing remain pending.
 
@@ -25,6 +26,7 @@ Customer order routes require a login cookie. Body is empty or `{}`; client-sele
 | POST | /api/checkout/orders | 201 DRAFT; Idempotency-Key UUID required; replay 200 |
 | GET | /api/checkout/orders?page=1&limit=20 | 200 own orders; limit max 100 |
 | GET | /api/checkout/orders/:id | 200; other owner/missing 404 |
+| GET | /api/checkout/orders/:id/events | 200 own event metadata only, other owner/missing 404 |
 | POST | /api/checkout/orders/:id/reserve | 200 RESERVED and holdExpiresAt. Repeat by order ID. Price mismatch or stock failure gives 409 |
 | POST | /api/checkout/orders/:id/cancel | 200 with current state. Releases an active order hold once. Expired or previously failed orders keep their terminal state |
 | POST | /api/checkout/orders/:id/payment | 200 private local paymentUrl for an active hold. No body |

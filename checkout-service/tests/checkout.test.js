@@ -101,6 +101,26 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
     assert.deepEqual(raced.map(r => r.status).sort(), [200, 201]);
     const racedBodies = await Promise.all(raced.map(r => r.json()));
     assert.equal(racedBodies[0].order.id, racedBodies[1].order.id);
+    await t.test('draft outbox event is atomic, owner-only and stable across retries', async () => {
+      const path = '/orders/' + order.id + '/events';
+      assert.equal((await request('GET', path)).status, 401);
+      assert.equal((await request('GET', path, b)).status, 404);
+      assert.equal((await request('GET', '/orders/not-id/events', a)).status, 400);
+      const view = await (await request('GET', path, a)).json();
+      assert.equal(view.orderId, order.id);
+      assert.equal(view.events.length, 1);
+      const [event] = view.events;
+      assert.equal(event.eventType, 'ORDER_DRAFTED');
+      assert.equal(event.schemaVersion, 1);
+      assert.equal(event.status, 'PENDING');
+      assert.equal(event.publishedAt, null);
+      assert.equal(event.payload, undefined);
+      const row = await prisma.outboxEvent.findUniqueOrThrow({ where: { id: event.id } });
+      assert.deepEqual(row.payload, { currency: 'INR', subtotal: '0.70', lineCount: 2 });
+      assert.equal(await prisma.outboxEvent.count({ where: { orderId: racedBodies[0].order.id } }), 1);
+      assert.equal((await request('POST', '/orders', a, {}, key)).status, 200);
+      assert.deepEqual(await (await request('GET', path, a)).json(), view);
+    });
     await productDb.product.update({ where: { id: ids[0] }, data: { price: '10.00', title: 'Changed catalog title' } });
     assert.equal((await (await request('POST', '/preview', a, {})).json()).preview.subtotal, '30.40');
     const replay = await request('POST', '/orders', a, {}, key);
@@ -222,6 +242,7 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
       checkoutServer = await startCheckout(credentials);
       await inner.test('Razorpay capture, full and partial refunds, recovery, webhooks, competing amounts and one stock sale', () =>
         paymentFlow({ draft, action, read, counters, quantities, zero, a, b, request, base, stockDb, prisma, credentials,
+          restartCheckout: async () => { await stop(checkoutServer); checkoutServer = await startCheckout(credentials); },
           promoteAdmin: () => authDb.user.update({ where: { id: users[1].id }, data: { role: 'ADMIN' } }),
           inventoryDown: () => stop(inventoryServer), inventoryUp: async () => { inventoryServer = await startInventory(); } }));
     });
@@ -246,6 +267,7 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
       const orders = await prisma.order.findMany({ where, select: { id: true } });
       await stockDb.orderHold.deleteMany({ where: { orderId: { in: orders.map(o => o.id) } } });
       await stockDb.inventory.deleteMany({ where: { productId: { in: ids } } });
+      await prisma.outboxEvent.deleteMany({ where: { orderId: { in: orders.map(o => o.id) } } });
       await prisma.payment.deleteMany({ where: { orderId: { in: orders.map(o => o.id) } } });
       await prisma.order.deleteMany({ where });
       await cartDb.cartItem.deleteMany({ where });
