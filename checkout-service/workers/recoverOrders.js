@@ -10,7 +10,7 @@ export function startRecovery() {
     try {
       const orders = await prisma.order.findMany({
         where: { OR: [
-          { status: { in: ['RESERVING', 'CANCELLING'] }, updatedAt: { lte: new Date(Date.now() - 5000) } },
+          { status: { in: ['RESERVING', 'CANCELLING', 'CONFIRMING'] }, updatedAt: { lte: new Date(Date.now() - 5000) } },
           { status: 'RESERVED', holdExpiresAt: { lte: new Date() } },
         ] },
         include: withItems, orderBy: { updatedAt: 'asc' }, take: 50,

@@ -1,27 +1,33 @@
 import { prisma } from '../db/prisma.js';
 import { HttpError, priceItems } from './snapshot.js';
 
-export const withItems = { items: { orderBy: { productId: 'asc' } } };
+export const withItems = {
+  items: { orderBy: { productId: 'asc' } },
+  payment: { select: { status: true, gatewayOrderId: true, gatewayPaymentId: true, gatewayRefundId: true } },
+};
 const inventory = process.env.INVENTORY_SERVICE_URL;
 const secret = process.env.ORDER_HOLD_SECRET;
 
 async function requestHold(order) {
   const cancel = order.status === 'CANCELLING';
+  const consume = order.status === 'CONFIRMING';
   if (!inventory || !secret || secret.length < 32) throw new HttpError(503, 'Order holds not configured.');
-  const path = '/internal/order-holds/' + order.id + (cancel ? '/release' : '');
+  const path = '/internal/order-holds/' + order.id + (consume ? '/consume' : cancel ? '/release' : '');
   try {
     const response = await fetch(new URL(path, inventory), {
-      method: cancel ? 'POST' : 'PUT',
+      method: cancel || consume ? 'POST' : 'PUT',
       redirect: 'error', signal: AbortSignal.timeout(6000),
       headers: { 'Content-Type': 'application/json', 'X-Order-Hold-Secret': secret },
-      body: cancel ? undefined : JSON.stringify({
+      body: cancel || consume ? undefined : JSON.stringify({
         startedAt: order.reserveStartedAt,
         items: order.items.map(({ productId, quantity }) => ({ productId, quantity })),
       }),
     });
     if (!response.ok) throw new Error('Inventory request failed.');
     const hold = await response.json();
-    if (hold.orderId !== order.id || !['ACTIVE', 'REJECTED', 'EXPIRED', 'RELEASED'].includes(hold.status) ||
+    const allowed = consume ? ['CONSUMED', 'EXPIRED', 'RELEASED', 'MISSING', 'REJECTED'] :
+      ['ACTIVE', 'REJECTED', 'EXPIRED', 'RELEASED'];
+    if (hold.orderId !== order.id || !allowed.includes(hold.status) ||
         (hold.status === 'ACTIVE' && (cancel || !Number.isFinite(Date.parse(hold.expiresAt))))) {
       throw new Error('Invalid hold response.');
     }
@@ -33,7 +39,7 @@ async function requestHold(order) {
 
 const statuses = { ACTIVE: 'RESERVED', RELEASED: 'CANCELLED', EXPIRED: 'EXPIRED', REJECTED: 'STOCK_FAILED' };
 export function due(order) {
-  return order.status === 'RESERVING' || order.status === 'CANCELLING' ||
+  return order.status === 'CONFIRMING' || order.status === 'RESERVING' || order.status === 'CANCELLING' ||
     (order.status === 'RESERVED' && order.holdExpiresAt <= new Date());
 }
 
@@ -42,6 +48,19 @@ export function due(order) {
 export async function reconcile(order) {
   if (!due(order)) return order;
   const hold = await requestHold(order);
+  if (order.status === 'CONFIRMING') {
+    // Inventory can commit before Checkout receives the response. Repeating consume is safe.
+    const sold = hold.status === 'CONSUMED';
+    await prisma.$transaction(async tx => {
+      const updated = await tx.order.updateMany({
+        where: { id: order.id, status: 'CONFIRMING' }, data: { status: sold ? 'CONFIRMED' : 'EXPIRED' },
+      });
+      if (updated.count) await tx.payment.update({
+        where: { orderId: order.id }, data: { status: sold ? 'COMPLETED' : 'REVIEW' },
+      });
+    });
+    return prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: withItems });
+  }
   const status = order.status === 'CANCELLING' && hold.status === 'REJECTED' ? 'CANCELLED' : statuses[hold.status];
   await prisma.order.updateMany({
     where: { id: order.id, status: order.status },
@@ -71,6 +90,9 @@ export async function changeStock(id, userId, cancel) {
       data: { status: 'CANCELLING' } });
   }
   order = await prisma.order.findFirstOrThrow({ where, include: withItems });
+  if (cancel && ['CONFIRMING', 'CONFIRMED'].includes(order.status)) {
+    throw new HttpError(409, 'Captured payments cannot be cancelled here.');
+  }
   order = await reconcile(order);
   if (!cancel && order.status !== 'RESERVED') {
     if (order.status === 'STOCK_FAILED') throw new HttpError(409, 'Insufficient or missing stock. No items held. Create a fresh draft to retry.');

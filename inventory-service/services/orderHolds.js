@@ -4,12 +4,12 @@ import { transaction } from '../db/transaction.js';
 
 const withItems = { items: { orderBy: { productId: 'asc' } } };
 
-// Only the winner of ACTIVE -> terminal may return units. All lines share one deadline.
-async function settle(tx, hold, cancel) {
+// Only one ACTIVE transition wins. A sale removes held units without restoring availability.
+async function settle(tx, hold, action) {
   if (hold.status !== 'ACTIVE') return hold;
   const expired = hold.expiresAt <= new Date();
-  if (!expired && !cancel) return hold;
-  const status = expired ? 'EXPIRED' : 'RELEASED';
+  if (!expired && !action) return hold;
+  const status = expired ? 'EXPIRED' : action;
   const changed = await tx.orderHold.updateMany({
     where: { orderId: hold.orderId, status: 'ACTIVE' }, data: { status },
   });
@@ -17,7 +17,10 @@ async function settle(tx, hold, cancel) {
     for (const { productId, quantity } of hold.items) {
       await tx.inventory.update({
         where: { productId },
-        data: { availableQty: { increment: quantity }, reservedQty: { decrement: quantity } },
+        data: {
+          ...(status === 'CONSUMED' ? {} : { availableQty: { increment: quantity } }),
+          reservedQty: { decrement: quantity },
+        },
       });
     }
   }
@@ -27,7 +30,7 @@ async function settle(tx, hold, cancel) {
 export function reserveOrder(orderId, items, startedAt) {
   return transaction(async tx => {
     const existing = await tx.orderHold.findUnique({ where: { orderId }, include: withItems });
-    if (existing) return settle(tx, existing, false);
+    if (existing) return settle(tx, existing);
 
     const expiresAt = new Date(startedAt.getTime() + reservationTtlSeconds * 1000);
     if (expiresAt <= new Date()) {
@@ -58,12 +61,20 @@ export function reserveOrder(orderId, items, startedAt) {
   });
 }
 
+export function consumeOrder(orderId) {
+  return transaction(async tx => {
+    const hold = await tx.orderHold.findUnique({ where: { orderId }, include: withItems });
+    if (!hold) return { orderId, status: 'MISSING', expiresAt: null };
+    return settle(tx, hold, 'CONSUMED');
+  });
+}
+
 export function releaseOrder(orderId) {
   return transaction(async tx => {
     const hold = await tx.orderHold.findUnique({ where: { orderId }, include: withItems });
     // Cancellation can arrive first when the original HTTP request is delayed.
     if (!hold) return tx.orderHold.create({ data: { orderId, status: 'RELEASED' } });
-    return settle(tx, hold, true);
+    return settle(tx, hold, 'RELEASED');
   });
 }
 
@@ -75,7 +86,7 @@ export async function expireOrderHolds() {
   for (const { orderId } of due) {
     await transaction(async tx => {
       const hold = await tx.orderHold.findUnique({ where: { orderId }, include: withItems });
-      if (hold) await settle(tx, hold, false);
+      if (hold) await settle(tx, hold);
     });
   }
 }

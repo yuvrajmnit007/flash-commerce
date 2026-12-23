@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { paymentFlow } from './payment-flow.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -13,8 +14,8 @@ import { PrismaClient as InventoryClient } from '../../inventory-service/node_mo
 import bcrypt from '../../auth-service/node_modules/bcryptjs/index.js';
 import { prisma } from '../db/prisma.js';
 
-async function start(cwd, env) {
-  const child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+async function start(cwd, env, args = []) {
+  const child = spawn(process.execPath, [...args, 'server.js'], { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Startup timed out')), 7000);
@@ -58,7 +59,9 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
     authServer = await start(fileURLToPath(new URL('../../auth-service/', import.meta.url)), { DATABASE_URL: authEnv.DATABASE_URL, JWT_SECRET: randomBytes(48).toString('hex'), PORT: '5100', NODE_ENV: 'development' });
     productServer = await start(fileURLToPath(new URL('../../product-service/', import.meta.url)), { DATABASE_URL: productEnv.DATABASE_URL, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PORT: '5101' });
     cartServer = await start(fileURLToPath(new URL('../../cart-service/', import.meta.url)), { DATABASE_URL: cartEnv.DATABASE_URL, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PRODUCT_SERVICE_URL: 'http://127.0.0.1:5101', PORT: '5102' });
-    const startCheckout = () => start(fileURLToPath(new URL('../', import.meta.url)), { ...shared, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PRODUCT_SERVICE_URL: 'http://127.0.0.1:5101', CART_SERVICE_URL: 'http://127.0.0.1:5102', PORT: '5104' });
+    const credentials = { RAZORPAY_KEY_ID: 'rzp_test_localfixture', RAZORPAY_KEY_SECRET: randomBytes(32).toString('hex'),
+      RAZORPAY_WEBHOOK_SECRET: randomBytes(32).toString('hex') };
+    const startCheckout = (keys = {}) => start(fileURLToPath(new URL('../', import.meta.url)), { ...shared, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PRODUCT_SERVICE_URL: 'http://127.0.0.1:5101', CART_SERVICE_URL: 'http://127.0.0.1:5102', PORT: '5104', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '', ...keys }, ['--import', './tests/razorpay-stub.js']);
     checkoutServer = await startCheckout();
     for (const email of emails) {
       users.push(await authDb.user.create({ data: { firstName: 'Checkout', lastName: 'Test', email, passwordHash: await bcrypt.hash('Checkout-test-123', 12) } }));
@@ -111,7 +114,7 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
     assert.equal((await (await request('POST', `/orders/${order.id}/cancel`, a)).json()).order.status, 'CANCELLED');
     assert.equal((await (await request('POST', '/orders', a, {}, key)).json()).order.status, 'CANCELLED');
     assert.equal(await cartDb.cartItem.count({ where: { userId: users[0].id } }), 2);
-    await t.test('all-or-nothing order holds, price change, expiry, retries and recovery', async () => {
+    await t.test('all-or-nothing order holds, price change, expiry, retries and recovery', async inner => {
       inventoryServer = await startInventory();
       const action = (id, operation = 'reserve', cookie = a) => request('POST', '/orders/' + id + '/' + operation, cookie, {});
       const read = async id => (await (await request('GET', '/orders/' + id, a)).json()).order;
@@ -155,6 +158,7 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
       const winner = responses[0].ok ? one : two;
       const held = await read(winner);
       assert.equal(held.status, 'RESERVED');
+      assert.equal((await action(winner, 'payment')).status, 503); // missing test keys, no fake success
       assert.equal((await (await action(winner)).json()).order.holdExpiresAt, held.holdExpiresAt);
       assert.equal((await action(winner, 'cancel', b)).status, 404);
       await counters(zero, quantities);
@@ -214,6 +218,12 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
       }) });
       assert.equal((await late.json()).status, 'RELEASED');
       await counters(quantities, zero);
+      await stop(checkoutServer);
+      checkoutServer = await startCheckout(credentials);
+      await inner.test('Razorpay capture, refund recovery, webhooks, rejection, concurrent admin requests and one stock sale', () =>
+        paymentFlow({ draft, action, read, counters, quantities, zero, a, b, request, base, stockDb, prisma, credentials,
+          promoteAdmin: () => authDb.user.update({ where: { id: users[1].id }, data: { role: 'ADMIN' } }),
+          inventoryDown: () => stop(inventoryServer), inventoryUp: async () => { inventoryServer = await startInventory(); } }));
     });
     const countBeforeFailure = await prisma.order.count({ where: { userId: users[0].id } });
     // Missing product fails before persisting any order/lines.
@@ -236,6 +246,7 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
       const orders = await prisma.order.findMany({ where, select: { id: true } });
       await stockDb.orderHold.deleteMany({ where: { orderId: { in: orders.map(o => o.id) } } });
       await stockDb.inventory.deleteMany({ where: { productId: { in: ids } } });
+      await prisma.payment.deleteMany({ where: { orderId: { in: orders.map(o => o.id) } } });
       await prisma.order.deleteMany({ where });
       await cartDb.cartItem.deleteMany({ where });
       await productDb.product.deleteMany({ where: { id: { in: ids } } });

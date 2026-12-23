@@ -1,3 +1,13 @@
+## Current 5200–5204 practice flow
+
+[Postman import](Health-to-Payment.postman_collection.json) · [All 48 requests with bodies and curl commands](ALL-REQUESTS.md)
+
+Use `node postman/check.mjs --health` first. If the servers are stopped, run `RESERVATION_TTL_SECONDS=300 node postman/start-practice.mjs` in a separate terminal. Use `node postman/check.mjs` for a guided run or send the numbered Postman requests manually. Both create fresh local data. Use one client throughout. Stop at step 43 for Test Mode checkout and continue only after browser success. Steps 14 and 48 are expected denials. The older collections below are separate exercises.
+
+For a closed order with a captured payment, follow the separate [refund and sync exercise](../docs/revision/REFUNDS-HINGLISH.md). No refund is submitted by the 48-step collection.
+
+The shared request definitions live in `practice-flow.mjs`. Regenerate the import and guide with `node postman/build-practice.mjs`.
+
 # Postman learning guide
 
 ## Start the services
@@ -87,7 +97,7 @@ No new external keys are needed. If ports change, update these URLs and Postman 
 
 To view inventory rows: run `npm run db:studio` inside inventory-service and open http://localhost:5557. Product Studio uses 5556; auth uses 5555. Studio ports are different from API ports.
 
-Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Multi-item checkout holds are available. Remaining work includes confirmation, payment, events/cache, gateway/containerization, frontend and deployment.
+Current features: registration, cookie login/logout, current user/admin authorization, catalog create/list/detail, stock set/read, own-cart read/set/remove. Multi-item checkout holds are available. Use the separate [Razorpay collection](Razorpay-Test.postman_collection.json) and [Hinglish payment guide](../docs/revision/PAYMENTS-HINGLISH.md) for payment and confirmation. Run practice servers with RESERVATION_TTL_SECONDS=300 for that lesson.
 
 
 ## Reservation APIs (added 2026-12-20)

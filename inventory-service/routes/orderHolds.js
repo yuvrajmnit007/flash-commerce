@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
-import { reserveOrder, releaseOrder } from '../services/orderHolds.js';
+import { reserveOrder, releaseOrder, consumeOrder } from '../services/orderHolds.js';
 
 const router = Router();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,5 +43,9 @@ router.put('/:id', async (req, res) => {
 router.post('/:id/release', async (req, res) => {
   if (!uuid.test(req.params.id)) return res.status(400).json({ error: 'Invalid order ID.' });
   return respond(res, await releaseOrder(req.params.id));
+});
+router.post('/:id/consume', async (req, res) => {
+  if (!uuid.test(req.params.id)) return res.status(400).json({ error: 'Invalid order ID.' });
+  return respond(res, await consumeOrder(req.params.id));
 });
 export default router;

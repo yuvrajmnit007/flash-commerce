@@ -43,6 +43,7 @@ model Reservation {
 }
 
 enum HoldStatus {
+  CONSUMED
   ACTIVE
   RELEASED
   EXPIRED

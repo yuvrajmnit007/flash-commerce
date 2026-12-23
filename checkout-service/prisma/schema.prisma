@@ -11,6 +11,8 @@ enum OrderStatus {
   DRAFT
   RESERVING
   RESERVED
+  CONFIRMING
+  CONFIRMED
   CANCELLING
   STOCK_FAILED
   EXPIRED
@@ -29,6 +31,7 @@ model Order {
   reserveStartedAt DateTime?   @map("reserve_started_at") @db.Timestamptz(3)
   holdExpiresAt    DateTime?   @map("hold_expires_at") @db.Timestamptz(3)
   items            OrderItem[]
+  payment          Payment?
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt, id])
@@ -47,4 +50,31 @@ model OrderItem {
 
   @@id([orderId, productId])
   @@map("order_items")
+}
+
+enum PaymentStatus {
+  CREATING
+  OPEN
+  CAPTURED
+  COMPLETED
+  REVIEW
+  REFUND_PENDING
+  REFUNDED
+  REFUND_FAILED
+}
+
+model Payment {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId           String        @unique @map("order_id") @db.Uuid
+  gatewayOrderId    String?       @unique @map("gateway_order_id") @db.VarChar(80)
+  gatewayPaymentId  String?       @unique @map("gateway_payment_id") @db.VarChar(80)
+  gatewayRefundId   String?       @unique @map("gateway_refund_id") @db.VarChar(80)
+  refundRequestedBy String?       @map("refund_requested_by") @db.Uuid
+  amountPaise       BigInt        @map("amount_paise")
+  status            PaymentStatus @default(CREATING)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  order             Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@map("payments")
 }
