@@ -11,8 +11,17 @@ model CartItem {
   userId    String   @map("user_id") @db.Uuid
   productId String   @map("product_id") @db.Uuid
   quantity  Int
+  revision  String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@id([userId, productId])
   @@map("cart_items")
+}
+
+model ProcessedOrder {
+  eventId     String   @id @map("event_id") @db.Uuid
+  orderId     String   @unique @map("order_id") @db.Uuid
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(3)
+
+  @@map("processed_orders")
 }

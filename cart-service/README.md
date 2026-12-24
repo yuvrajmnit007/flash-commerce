@@ -1,5 +1,9 @@
 # Cart service — Hinglish learning notes
 
+## Kafka worker
+
+Run the [Kafka lab](../infra/kafka/README.md) for automatic purchased-item cleanup. Each PUT assigns a fresh revision. The worker handles confirmed purchases with a receipt and revision-checked delete in one Prisma transaction. Changed items keep their full current quantity.
+
 ## Run
 
 Dependencies, generated Prisma client and local migration are set up in this workspace.

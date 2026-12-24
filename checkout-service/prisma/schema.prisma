@@ -49,6 +49,7 @@ model OutboxEvent {
   id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId       String         @map("order_id") @db.Uuid
   eventType     OrderEventType @map("event_type")
+  topic         String         @default("commerce.orders")
   schemaVersion Int            @default(1) @map("schema_version")
   payload       Json           @db.JsonB
   occurredAt    DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(3)
@@ -61,13 +62,14 @@ model OutboxEvent {
 }
 
 model OrderItem {
-  orderId   String  @map("order_id") @db.Uuid
-  productId String  @map("product_id") @db.Uuid
-  title     String  @db.VarChar(200)
-  unitPrice Decimal @map("unit_price") @db.Decimal(12, 2)
-  quantity  Int
-  lineTotal Decimal @map("line_total") @db.Decimal(18, 2)
-  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  cartRevision String? @map("cart_revision") @db.Uuid
+  orderId      String  @map("order_id") @db.Uuid
+  productId    String  @map("product_id") @db.Uuid
+  title        String  @db.VarChar(200)
+  unitPrice    Decimal @map("unit_price") @db.Decimal(12, 2)
+  quantity     Int
+  lineTotal    Decimal @map("line_total") @db.Decimal(18, 2)
+  order        Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@id([orderId, productId])
   @@map("order_items")

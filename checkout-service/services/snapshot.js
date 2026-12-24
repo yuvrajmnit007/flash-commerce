@@ -24,7 +24,13 @@ async function readJson(url, headers, label, missingStatus) {
 
 export async function buildSnapshot(cookie) {
   const cart = await readJson(cartUrl, { Cookie: cookie }, 'Cart');
-  return priceItems(cart?.items);
+  const snapshot = await priceItems(cart?.items);
+  const revisions = new Map(cart.items.map(line => [line.productId.toLowerCase(), line.revision]));
+  for (const line of snapshot.items) {
+    line.cartRevision = revisions.get(line.productId);
+    if (!uuid.test(line.cartRevision)) throw new HttpError(503, 'Missing cart revision. Check cart service version.');
+  }
+  return snapshot;
 }
 
 export async function priceItems(lines) {

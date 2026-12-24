@@ -10,9 +10,9 @@ Local API port 5004, practice port 5204, Prisma Studio port 5559. Run `npm run d
 - Saves immutable order/line snapshots with status DRAFT, atomically through Prisma nested create.
 - Deduplicates committed drafts by (userId, Idempotency-Key); repeat returns original snapshot.
 - Lists/reads only own orders; repeated cancellation stays CANCELLED.
-- Saves ORDER_DRAFTED with the new order and ORDER_CONFIRMED with final payment and order status in their respective checkout transactions. Each event type occurs once per order. PENDING rows await a future publisher. Historical transitions are not backfilled. See the [outbox lesson](../docs/revision/OUTBOX-HINGLISH.md).
+- Saves ORDER_DRAFTED with the new order and ORDER_CONFIRMED with final payment and order status in their respective checkout transactions. Each event type occurs once per order. The [Kafka publisher](../infra/kafka/README.md) marks pending rows published after broker acknowledgement. Historical transitions are not backfilled. See the [outbox lesson](../docs/revision/OUTBOX-HINGLISH.md).
 
-A draft can include an out-of-stock product. Reserve explicitly to validate each saved unit price and hold all lines together. Subtotal covers items only. Shipping, tax, multiple refunds and automatic cart clearing remain pending.
+A draft can include an out-of-stock product. Reserve explicitly to validate each saved unit price and hold all lines together. Subtotal covers items only. Shipping, tax and multiple refunds remain pending. Confirmed orders trigger asynchronous cleanup of unchanged purchased cart lines.
 
 For a new local installation first set up both service databases, generate their clients and apply migrations. Run `npm run holds:setup` from checkout-service after both .env files exist. Restart checkout and inventory to load their shared key. Practice launcher overrides the inventory address to port 5203.
 

@@ -1,9 +1,10 @@
 import { prisma } from '../db/prisma.js';
+import { randomUUID } from 'node:crypto';
 
 if (!process.env.PRODUCT_SERVICE_URL) throw new Error('PRODUCT_SERVICE_URL is required.');
 const productBase = new URL(process.env.PRODUCT_SERVICE_URL);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const publicItem = ({ productId, quantity, updatedAt }) => ({ productId, quantity, updatedAt });
+const publicItem = ({ productId, quantity, updatedAt, revision }) => ({ productId, quantity, updatedAt, revision });
 
 export async function getCart(req, res) {
   // Ownership comes only from the verified session, never a supplied userId.
@@ -37,7 +38,8 @@ export async function setItem(req, res) {
   const item = await prisma.cartItem.upsert({
     where: { userId_productId: { userId, productId } },
     create: { userId, productId, quantity: body.quantity },
-    update: { quantity: body.quantity },
+    // Even a same-quantity edit after checkout is a new cart intent.
+    update: { quantity: body.quantity, revision: randomUUID() },
   });
   return res.json({ item: publicItem(item) });
 }

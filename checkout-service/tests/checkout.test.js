@@ -61,7 +61,8 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
     cartServer = await start(fileURLToPath(new URL('../../cart-service/', import.meta.url)), { DATABASE_URL: cartEnv.DATABASE_URL, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PRODUCT_SERVICE_URL: 'http://127.0.0.1:5101', PORT: '5102' });
     const credentials = { RAZORPAY_KEY_ID: 'rzp_test_localfixture', RAZORPAY_KEY_SECRET: randomBytes(32).toString('hex'),
       RAZORPAY_WEBHOOK_SECRET: randomBytes(32).toString('hex') };
-    const startCheckout = (keys = {}) => start(fileURLToPath(new URL('../', import.meta.url)), { ...shared, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PRODUCT_SERVICE_URL: 'http://127.0.0.1:5101', CART_SERVICE_URL: 'http://127.0.0.1:5102', PORT: '5104', RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '', ...keys }, ['--import', './tests/razorpay-stub.js']);
+    const testTopic = 'checkout-test-' + randomUUID();
+    const startCheckout = (keys = {}) => start(fileURLToPath(new URL('../', import.meta.url)), { ...shared, AUTH_SERVICE_URL: 'http://127.0.0.1:5100', PRODUCT_SERVICE_URL: 'http://127.0.0.1:5101', CART_SERVICE_URL: 'http://127.0.0.1:5102', PORT: '5104', KAFKA_ORDER_TOPIC: testTopic, RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZORPAY_WEBHOOK_SECRET: '', ...keys }, ['--import', './tests/razorpay-stub.js']);
     checkoutServer = await startCheckout();
     for (const email of emails) {
       users.push(await authDb.user.create({ data: { firstName: 'Checkout', lastName: 'Test', email, passwordHash: await bcrypt.hash('Checkout-test-123', 12) } }));
@@ -246,6 +247,11 @@ test('trusted totals, immutable drafts, duplicate requests, ownership, cancel an
           promoteAdmin: () => authDb.user.update({ where: { id: users[1].id }, data: { role: 'ADMIN' } }),
           inventoryDown: () => stop(inventoryServer), inventoryUp: async () => { inventoryServer = await startInventory(); } }));
     });
+    if (process.env.TEST_KAFKA === '1') {
+      const { kafkaFlow } = await import('./kafka-flow.js');
+      await t.test('Kafka lost ack, replay, cart edits and group restart', () =>
+        kafkaFlow({ prisma, cartDb, topic: testTopic, cookie: a, ids }));
+    }
     const countBeforeFailure = await prisma.order.count({ where: { userId: users[0].id } });
     // Missing product fails before persisting any order/lines.
     await productDb.product.delete({ where: { id: ids[1] } });

@@ -200,7 +200,8 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   assert.equal(await prisma.outboxEvent.count({ where: confirmed }), 0);
   // Force the unique index to reject the confirmation insert for this test
   // order. Inventory commits separately, but both checkout writes must roll back.
-  const conflict = await prisma.outboxEvent.create({ data: { ...confirmed, payload: { fixture: true } } });
+  const { topic } = await prisma.outboxEvent.findFirstOrThrow({ where: { orderId: sale } });
+  const conflict = await prisma.outboxEvent.create({ data: { ...confirmed, topic, payload: { fixture: true } } });
   await inventoryUp();
   assert.equal((await sync(sale)).status, 500);
   const rolledBack = await read(sale);
@@ -227,7 +228,7 @@ export async function paymentFlow({ draft, action, read, counters, quantities, z
   const saleOrder = await read(sale);
   assert.deepEqual(rows[1].payload, {
     userId: saleOrder.userId, draftCreatedAt: saleOrder.createdAt, subtotal: '32.40', currency: 'INR',
-    items: saleOrder.items.map(({ productId, quantity }) => ({ productId, quantity })),
+    items: saleOrder.items.map(({ productId, quantity, cartRevision }) => ({ productId, quantity, cartRevision })),
   });
   const eventsUrl = '/orders/' + sale + '/events';
   const events = await (await request('GET', eventsUrl, a)).json();
