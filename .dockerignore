@@ -1,0 +1,11 @@
+**/node_modules
+**/.local
+**/.env*
+**/dist
+.git
+docs
+postman
+postmAn
+infra
+handbook
+**/*.log

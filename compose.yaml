@@ -1,0 +1,142 @@
+name: flash-commerce
+x-app: &app
+  depends_on:
+    db: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+process.env.PORT+'/ready').then(r=>process.exit(r.ok?0:1))\""]
+    interval: 8s
+    timeout: 5s
+    retries: 15
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run compose:env}
+      AUTH_DB: ${AUTH_DB:?}
+      PRODUCT_DB: ${PRODUCT_DB:?}
+      CART_DB: ${CART_DB:?}
+      INVENTORY_DB: ${INVENTORY_DB:?}
+      CHECKOUT_DB: ${CHECKOUT_DB:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./ops/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      retries: 15
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    command: ["redis-server","--save","","--appendonly","no","--maxmemory","64mb","--maxmemory-policy","allkeys-lru"]
+  kafka:
+    image: apache/kafka:4.2.2
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 200
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    # The image owns this directory as appuser. A new mount under /tmp is root-owned.
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9092"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  auth:
+    <<: *app
+    build: { context: ., target: service, args: { SERVICE: auth-service } }
+    environment:
+      PORT: 5000
+      DATABASE_URL: postgresql://auth:${AUTH_DB}@db/auth
+      JWT_SECRET: ${JWT_SECRET:?}
+  product:
+    <<: *app
+    build: { context: ., target: service, args: { SERVICE: product-service } }
+    environment:
+      PORT: 5001
+      DATABASE_URL: postgresql://product:${PRODUCT_DB}@db/product
+      REDIS_URL: redis://redis:6379
+      AUTH_SERVICE_URL: http://auth:5000
+  cart:
+    <<: *app
+    build: &cart { context: ., target: service, args: { SERVICE: cart-service } }
+    environment:
+      PORT: 5002
+      DATABASE_URL: postgresql://cart:${CART_DB}@db/cart
+      AUTH_SERVICE_URL: http://auth:5000
+      PRODUCT_SERVICE_URL: http://product:5001
+  inventory:
+    <<: *app
+    build: { context: ., target: service, args: { SERVICE: inventory-service } }
+    environment:
+      PORT: 5003
+      RESERVATION_TTL_SECONDS: ${RESERVATION_TTL_SECONDS:-900}
+      DATABASE_URL: postgresql://inventory:${INVENTORY_DB}@db/inventory
+      AUTH_SERVICE_URL: http://auth:5000
+      PRODUCT_SERVICE_URL: http://product:5001
+      ORDER_HOLD_SECRET: ${ORDER_HOLD_SECRET:?}
+  checkout:
+    <<: *app
+    build: &checkout { context: ., target: service, args: { SERVICE: checkout-service } }
+    environment:
+      PORT: 5004
+      DATABASE_URL: postgresql://checkout:${CHECKOUT_DB}@db/checkout
+      AUTH_SERVICE_URL: http://auth:5000
+      PRODUCT_SERVICE_URL: http://product:5001
+      CART_SERVICE_URL: http://cart:5002
+      INVENTORY_SERVICE_URL: http://inventory:5003
+      ORDER_HOLD_SECRET: ${ORDER_HOLD_SECRET:?}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:?}
+  publisher:
+    build: *checkout
+    depends_on:
+      checkout: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+    command: ["node", "workers/publishOrders.js"]
+    environment:
+      DATABASE_URL: postgresql://checkout:${CHECKOUT_DB}@db/checkout
+      KAFKA_BROKERS: kafka:9092
+  consumer:
+    build: *cart
+    depends_on:
+      cart: { condition: service_healthy }
+      publisher: { condition: service_started }
+    command: ["node","workers/consumeOrders.js"]
+    environment:
+      DATABASE_URL: postgresql://cart:${CART_DB}@db/cart
+      KAFKA_BROKERS: kafka:9092
+  gateway:
+    build: { context: ., target: edge }
+    ports: ["127.0.0.1:${STORE_PORT:-8081}:8080"]
+    depends_on: [auth, product, cart, inventory, checkout, redis]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 8s
+      timeout: 5s
+      retries: 15
+    environment:
+      PUBLIC_ORIGIN: http://127.0.0.1:${STORE_PORT:-8081}
+      REDIS_URL: redis://redis:6379
+      AUTH_SERVICE_URL: http://auth:5000
+      PRODUCT_SERVICE_URL: http://product:5001
+      CART_SERVICE_URL: http://cart:5002
+      INVENTORY_SERVICE_URL: http://inventory:5003
+      CHECKOUT_SERVICE_URL: http://checkout:5004
+volumes:
+  postgres-data:
+  kafka-data:

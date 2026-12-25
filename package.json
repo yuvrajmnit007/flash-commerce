@@ -1,0 +1,14 @@
+{
+  "name": "my-flash-commerce",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "setup": "bash ops/setup.sh",
+    "build": "npm --prefix frontend run build",
+    "start": "node ops/start.mjs",
+    "compose:env": "node ops/compose-env.mjs",
+    "seed": "node ops/seed.mjs"
+  }
+}

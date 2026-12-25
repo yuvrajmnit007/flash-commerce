@@ -23,5 +23,5 @@ app.use((error, req, res, next) => {
   console.error('Cart request failed:', error.code || error.name || 'UnknownError');
   res.status(500).json({ error: 'Internal server error.' });
 });
-const server = app.listen(port, '127.0.0.1', () => console.log(`Cart service running at http://127.0.0.1:${port}`));
+const server = app.listen(port, process.env.BIND_HOST || '127.0.0.1', () => console.log(`Cart service running at http://127.0.0.1:${port}`));
 server.on('error', error => { console.error('Cart service failed to start:', error.message); process.exit(1); });
