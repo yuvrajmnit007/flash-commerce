@@ -9,9 +9,9 @@ export async function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Authentication required.' });
   }
   try {
-    const userId = verifySessionToken(token);
+    const { id, sessionId } = verifySessionToken(token);
     const user = await prisma.user.findUnique({
-      where: { id: userId },
+      where: { id, sessions: { some: { id: sessionId, expiresAt: { gt: new Date() } } } },
       select: { id: true, firstName: true, lastName: true, email: true, role: true, createdAt: true },
     });
     if (!user) return res.status(401).json({ error: 'Invalid or expired session.' });

@@ -26,6 +26,7 @@ app.get('/health', (req, res) => {
 app.get('/ready', async (req, res) => {
   try {
     await prisma.user.findFirst({ select: { id: true } });
+    await prisma.session.findFirst({ select: { id: true } });
     res.status(200).json({ status: 'ready', database: 'connected' });
   } catch (error) {
     console.error('Database readiness check failed:', error.message);
@@ -48,7 +49,7 @@ app.use((error, req, res, next) => {
 });
 
 // Bind locally while we learn and develop on this machine.
-const server = app.listen(PORT, '127.0.0.1', () => {
+const server = app.listen(PORT, process.env.BIND_HOST || '127.0.0.1', () => {
   console.log(`Auth service running at http://127.0.0.1:${PORT}`);
 });
 

@@ -1,8 +1,8 @@
 import bcrypt from 'bcryptjs';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
-import { randomBytes } from 'node:crypto';
-import { COOKIE_NAME, cookieOptions, SESSION_SECONDS, createSessionToken } from '../config/session.js';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { COOKIE_NAME, cookieOptions, SESSION_SECONDS, createSessionToken, verifySessionToken } from '../config/session.js';
 
 // Unknown accounts still perform one password comparison.
 const dummyPasswordHash = bcrypt.hashSync(randomBytes(32).toString('hex'), 12);
@@ -20,7 +20,12 @@ export async function loginUser(req, res, next) {
     if (!user || !matches) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
-    const token = createSessionToken(user.id);
+    const id = randomUUID();
+    const token = createSessionToken(user.id, id);
+    await prisma.$transaction([
+      prisma.session.deleteMany({ where: { expiresAt: { lte: new Date() } } }),
+      prisma.session.create({ data: { id, userId: user.id, expiresAt: new Date(Date.now() + SESSION_SECONDS * 1000) } }),
+    ]);
     res.cookie(COOKIE_NAME, token, { ...cookieOptions, maxAge: SESSION_SECONDS * 1000 });
     return res.status(200).json({
       message: 'Login successful.',
@@ -35,9 +40,12 @@ export function getMe(req, res) {
   return res.status(200).json({ user: req.user });
 }
 
-export function logoutUser(req, res) {
+export async function logoutUser(req, res) {
   res.set('Cache-Control', 'no-store');
-  // This removes the browser cookie; it does not revoke copied JWTs.
+  let session;
+  try { session = verifySessionToken(req.cookies?.[COOKIE_NAME]); }
+  catch { /* An invalid or expired token is already unusable. */ }
+  if (session) await prisma.session.deleteMany({ where: { id: session.sessionId, userId: session.id } });
   res.clearCookie(COOKIE_NAME, cookieOptions);
   return res.status(200).json({ message: 'Logged out.' });
 }
