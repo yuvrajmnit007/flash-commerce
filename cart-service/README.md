@@ -1,69 +1,28 @@
-# Cart service — Hinglish learning notes
+# Cart service
 
-## Kafka worker
+The cart stores the latest quantity for each user and product. Customers and administrators have separate personal carts. Checkout calculates the payable amount from fresh prices and handles stock reservations.
 
-Run the [Kafka lab](../infra/kafka/README.md) for automatic purchased-item cleanup. Each PUT assigns a fresh revision. The worker handles confirmed purchases with a receipt and revision-checked delete in one Prisma transaction. Changed items keep their full current quantity.
+[Local setup](../README.md#run-locally) · [Event delivery](../handbook/ARCHITECTURE.md#events-and-cache) · [API routes](routes/cartRoutes.js)
 
-## Run
+## HTTP contract
 
-Dependencies, generated Prisma client and local migration are set up in this workspace.
+All cart operations require a session cookie. The [authentication middleware](middleware/requireAuth.js) asks Auth for the current identity. Clients cannot select another user by changing the request body.
 
-```bash
-npm run dev
-```
-
-Auth (5000) running hona chahiye for all cart APIs. Product (5001) PUT ke liye required hai. API 5002, Studio `npm run db:studio` → localhost:5558.
-
-Fresh setup: `npm install`, `npm run db:setup`, `npm run db:generate`, `npm run db:migrate`. Existing local PostgreSQL first start from auth-service with `npm run db:start`.
-
-## APIs
-
-- GET `/api/cart`: own items array; empty cart `{ "items": [] }`, 200.
-- PUT `/api/cart/items/:productId`: `{ "quantity": 2 }`, 200. Integer 1–100. Replaces quantity, not increment.
-- DELETE `/api/cart/items/:productId`: no body, 204. Already absent bhi 204.
-- GET `/health` and `/ready`: process and own-database checks, public.
-
-Business APIs login cookie require karti hain; CUSTOMER and ADMIN both apna cart use kar sakte hain. Body mein userId, price ya stock bhejne ki need nahi; owner session se aata hai. Product details/totals aren't included in GET. Cart doesn't reserve inventory.
-
-## File-by-file decisions
-
-| File | Responsibility and reason |
+| Operation | Result |
 | --- | --- |
-| `server.js` | Express startup, JSON limit, routes, health/readiness and sanitized errors |
-| `routes/cartRoutes.js` | All cart business routes behind shared requireAuth middleware |
-| `middleware/requireAuth.js` | Calls auth /me with cookie; current identity, no JWT secret duplication |
-| `controllers/cartController.js` | Scoped reads/writes/deletes, input validation, product HTTP check, Prisma upsert |
-| `db/prisma.js` | Own DB client, pool capped at 5 with bounded connection waits |
-| `prisma/schema.prisma` | Composite primary key means one row per user/product combination |
-| `prisma/migrations/20261219010000_create_cart/migration.sql` | Persistent schema history, DB quantity CHECK 1–100 |
-| `scripts/setup-db.js` | Local database creation and ignored .env generation; no credentials printed |
-| `.env.example` | Placeholder documentation, not actual credentials |
-| `package.json` / `package-lock.json` | Commands and reproducible dependency versions |
-| `tests/cart.test.js` | Real HTTP/database integration: ownership, repeat requests, validation, outages, fixture cleanup |
+| `GET /api/cart` | Current user's lines. An empty cart returns `{"items":[]}` |
+| `PUT /api/cart/items/:productId` | Send `{"quantity":2}` to set the absolute quantity. Accepts integers from 1 to 100 |
+| `DELETE /api/cart/items/:productId` | Returns 204, including when the line is already absent |
+| `GET /health` and `GET /ready` | Process liveness and local database readiness |
 
-No parent Cart row yet: cart has no separate status/coupon/shipping fields, so items grouped by userId sufficient. Add a Cart entity when aggregate metadata/lifecycle requires it. Database-native upsert supported by this simple unique-key operation avoids separate read-then-create application logic.
+The [controller](controllers/cartController.js) validates the product before an upsert. Cart reads and deletes can continue during a catalog outage if Auth is reachable. Invalid input returns 400, missing authentication returns 401, a missing product returns 404 and an unavailable dependency returns 503.
 
-## Every environment value
+## Concurrent edits and checkout
 
-- `PORT=5002`: local cart API port convention; configurable.
-- `DATABASE_URL`: setup copies local PostgreSQL connection credentials from auth .env and changes database to `flash_commerce_cart`; host 127.0.0.1, port 55432. Runtime never reads auth .env.
-- `AUTH_SERVICE_URL`: setup uses auth PORT, default http://127.0.0.1:5000. Used for identity verification.
-- `PRODUCT_SERVICE_URL=http://127.0.0.1:5001`: default catalog HTTP address; edit if product port changes.
+The [schema](prisma/schema.prisma) uses a composite key for one row per user and product. Concurrent quantity updates use last-write-wins. Each write generates a revision. A confirmed purchase can remove a line only if its revision still matches the snapshot saved during checkout.
 
-No new third-party API key, JWT secret or inventory URL required. Bootstrap shares local DB role; production isolation/least privilege still pending.
+The [Kafka consumer](workers/consumeOrders.js) delegates to the [order event handler](workers/orderEvents.js). It records the event receipt and applies revision-checked deletes in one local transaction. A delayed confirmation leaves a newly edited line intact, even if the quantity happens to match the purchased quantity.
 
-## Failure and concurrency behavior
+## Configuration
 
-Missing/invalid login 401; invalid quantity/UUID 400; missing product 404; auth/product unavailable 503. Auth required for GET/DELETE too. Product outage doesn't prevent reading/removing existing cart items. Same-item concurrent PUTs are last-write-wins. DELETE remains repeatable. API ownership checks are still necessary even though UUIDs are hard to guess.
-
-No reservation, payment, total, item-count limit or rate limiting yet. Product existence at write time isn't a distributed foreign-key guarantee. Future checkout must revalidate price/availability; client cart data is never authoritative payable data.
-
-## Test
-
-```bash
-npm run test:integration
-```
-
-Starts isolated test ports 5086–5088 against local auth/product/cart databases, creates random fixtures, cleans them up, stops test servers. Auth and product dependencies must already be installed/generated.
-
-[Revision pack](../docs/revision/README.md) | [Postman guide](../postman/README.md)
+The standalone API defaults to port 5002. The native launcher assigns 5202. Use [the example environment](.env.example) for local settings, with `DATABASE_URL` pointing to the cart database. `AUTH_SERVICE_URL` and `PRODUCT_SERVICE_URL` select HTTP dependencies. The worker uses `KAFKA_BROKERS`. [Compose](../compose.yaml) supplies internal service DNS names and a dedicated database role.

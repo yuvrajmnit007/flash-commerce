@@ -1,16 +1,16 @@
 # Checkout · drafts, stock holds and Razorpay Test Mode
 
-Local API port 5004, practice port 5204, Prisma Studio port 5559. Run `npm run dev`. Initial dependencies, local database, client generation and migration have been applied in this workspace.
+The standalone API uses port 5004. The [native launcher](../README.md#native-setup) assigns port 5204. Prisma Studio uses port 5559.
 
-## What this step does
+## Responsibilities
 
 - Authenticates cookie through auth /me; owner always comes from verified session.
 - Reads own cart through HTTP; reads current product titles/prices through catalog HTTP.
 - Uses Decimal arithmetic for item totals and subtotal; returns money strings with two decimals.
 - Saves immutable order/line snapshots with status DRAFT, atomically through Prisma nested create.
 - Deduplicates committed drafts by (userId, Idempotency-Key); repeat returns original snapshot.
-- Lists/reads only own orders; repeated cancellation stays CANCELLED.
-- Saves ORDER_DRAFTED with the new order and ORDER_CONFIRMED with final payment and order status in their respective checkout transactions. Each event type occurs once per order. The [Kafka publisher](../infra/kafka/README.md) marks pending rows published after broker acknowledgement. Historical transitions are not backfilled. See the [outbox lesson](../docs/revision/OUTBOX-HINGLISH.md).
+- Customers can only read their own orders. Administrators have a separate store-wide list. Repeated cancellation stays CANCELLED.
+- Saves ORDER_DRAFTED with the new order and ORDER_CONFIRMED with final payment and order status in their respective checkout transactions. Each event type occurs once per order. The [Kafka publisher](../README.md) marks pending rows published after broker acknowledgement. Historical transitions are not backfilled. See [event delivery](../handbook/ARCHITECTURE.md#events-and-cache).
 
 A draft can include an out-of-stock product. Reserve explicitly to validate each saved unit price and hold all lines together. Subtotal covers items only. Shipping, tax and multiple refunds remain pending. Confirmed orders trigger asynchronous cleanup of unchanged purchased cart lines.
 
@@ -25,6 +25,7 @@ Customer order routes require a login cookie. Body is empty or `{}`; client-sele
 | POST | /api/checkout/preview | 200 live items subtotal; empty cart 409 |
 | POST | /api/checkout/orders | 201 DRAFT; Idempotency-Key UUID required; replay 200 |
 | GET | /api/checkout/orders?page=1&limit=20 | 200 own orders; limit max 100 |
+| GET | /api/checkout/admin/orders | Admin only. Paginated orders with optional status and full or eight-character order ID filters |
 | GET | /api/checkout/orders/:id | 200; other owner/missing 404 |
 | GET | /api/checkout/orders/:id/events | 200 own event metadata only, other owner/missing 404 |
 | POST | /api/checkout/orders/:id/reserve | 200 RESERVED and holdExpiresAt. Repeat by order ID. Price mismatch or stock failure gives 409 |
@@ -50,7 +51,6 @@ One draft at most 50 distinct items, each quantity 1–100. Missing catalog prod
 - `db/prisma.js`: own pool bounded to 5 connections with connection/pool timeouts.
 - `scripts/setup-db.js`: local-only bootstrap, preserves existing .env, own database name.
 - `server.js`: JSON limit, health/readiness, sanitized errors.
-- `tests/checkout.test.js`: real auth/catalog/cart/checkout HTTP+DB, random fixtures cleaned afterwards.
 
 No global point-in-time snapshot across cart/catalog: quantities and product prices are sampled across separate calls. Saved draft is immutable after persistence; cart may change while being sampled. A preview and a later draft may have different prices. Payment uses the stored subtotal after price validation at reserve.
 
@@ -73,9 +73,9 @@ Payment setup is optional for preview, draft and reserve. Optional service port 
 
 ## Commands
 
-`npm run db:setup`, `npm run db:generate`, `npm run db:migrate`, `npm run test:integration`, `npm run db:studio`.
+`npm run db:setup`, `npm run db:generate`, `npm run db:migrate`, `npm run db:studio`.
 
-[All API curl commands](../scripts/API-COMMANDS.md) | [Revision](../docs/revision/CHECKOUT-HINGLISH.md)
+[Gateway routes](../api-gateway/routes.js) · [Order lifecycle](../handbook/ARCHITECTURE.md#order-lifecycle)
 
 
 ## How stock coordination works
@@ -86,18 +86,18 @@ Inventory receives authenticated PUT /internal/order-holds/:id and POST /interna
 
 [Checkout recovery](workers/recoverOrders.js) runs at startup and every 5 seconds. It processes up to 50 pending or overdue orders per pass. A failed call may have committed at inventory. After a 503, read the same order and retry the same action if needed. Retries reuse the stored start time. Background expiry and status updates can lag, especially during outages. The list and create replay return stored state. Order detail reconciles overdue RESERVED orders against inventory. A timeout can leave RESERVING or CANCELLING visible until recovery.
 
-Checkout and inventory commit independently. There is no cross-service database transaction. The local shared secret is a bootstrap mechanism. Deployment would require secure transport and secret rotation. The five-second worker can fall behind during sustained outages. Price checking and inventory commit have a time gap. The worker retries pending CONFIRMING orders. OPEN payments require callback, webhook or manual sync.
+Checkout and inventory commit independently. There is no cross-service database transaction. The local shared secret is a bootstrap mechanism. Deployment would require secure transport and secret rotation. The five-second worker can fall behind during sustained outages. Price checking and inventory commit have a time gap. The worker retries pending CONFIRMING orders. The [payment worker](workers/recoverPayments.js) also polls recent OPEN and CREATING payments in Test Mode.
 
 ## Razorpay Test Mode
 
 1. After applying both service migrations and regenerating both Prisma clients, run `node setup-payments.js` in checkout-service. This local helper preserves configured keys.
 2. Fill in the two API fields from [Test Mode](https://dashboard.razorpay.com/). Keep both secrets private. Use [automatic capture](https://razorpay.com/docs/payments/payments/capture-settings/). Restart both services. Live keys are blocked.
-3. For the local [Postman exercise](../postman/Razorpay-Test.postman_collection.json), run `RESERVATION_TTL_SECONDS=300 node postman/start-practice.mjs` from the project root. Use the payment branch before cancellation. Open paymentUrl on the same machine, pay with test details only and sync the same order. Keep the random session link private.
+3. For local checkout, use the [root launcher](../README.md) and `RESERVATION_TTL_SECONDS=900` in inventory-service/.env. New payment sessions require more than 120 seconds on the stock clock. Return through [My Orders](http://127.0.0.1:8080/#orders). Use the payment branch before cancellation. Open paymentUrl on the same machine, pay with test details only and sync the same order. Keep the random session link private.
 4. For optional [webhook delivery](https://razorpay.com/docs/webhooks/setup-edit-payments/), configure a public HTTPS endpoint for the webhook route only, the generated webhook secret and the payment.captured event. The basic local exercise works without a public endpoint.
 
 [Gateway client](services/razorpay.js) uses Node fetch and HMAC verification. [Payment orchestration](services/payments.js) creates one intent per local order, reuses an existing receipt on uncertain response, and checks captured amount, currency, payment and gateway order IDs. [Controller](controllers/paymentController.js) handles local checkout, signed responses, webhook and owner-only sync. No raw card data or client-supplied prices are needed.
 
-Payment coverage uses a [test-only gateway stub](tests/razorpay-stub.js) and real local service databases. On capture, checkout persists CAPTURED and CONFIRMING. A retryable internal POST /internal/order-holds/:id/consume converts an active hold to CONSUMED, then checkout saves COMPLETED and CONFIRMED. A late capture after cancellation or expiry goes to REVIEW. Never retry payment blindly. Refund creation needs admin approval. Reconciliation of unresolved gateway creates is pending. See the [Hinglish walkthrough](../docs/revision/PAYMENTS-HINGLISH.md).
+On capture, checkout persists CAPTURED and CONFIRMING. A retryable internal POST /internal/order-holds/:id/consume converts an active hold to CONSUMED, then checkout saves COMPLETED and CONFIRMED. A late capture after cancellation or expiry goes to REVIEW. Never retry payment blindly. Refund creation needs admin approval. Unresolved creates are looked up by receipt. Ambiguous results still require manual review. See [inventory and settlement](../handbook/ARCHITECTURE.md#inventory-and-settlement).
 
 ## Full and partial Test Mode refunds for closed orders
 
@@ -107,4 +107,4 @@ Payment coverage uses a [test-only gateway stub](tests/razorpay-stub.js) and rea
 | POST | /api/checkout/orders/:id/refund | Admin only. Send `{"amount":"586.04"}` for a custom INR refund or `{}` for the full capture. Rechecks captured INR payment first. Returns 202 while pending |
 | POST | /api/checkout/orders/:id/refund/sync | Owner or admin. Empty body. Checks provider without submitting a refund |
 
-[Refund logic](services/refunds.js) supports one final full or partial refund per eligible expired or cancelled order. The optional amount is a positive INR decimal string with at most two fractional digits. It cannot exceed the original capture. A different amount for a pending or processed request returns 409. The original amount, requested amount and confirmed refund appear as amountPaise, refundAmountPaise and refundedPaise. After processing, retainedPaise is the gross difference. It does not represent gateway fees or merchant net earnings. A smaller refund sets PARTIALLY_REFUNDED. A definite rejection leaves REVIEW. A lost response stays pending for reconciliation. No automatic resubmission. [Worker](workers/recoverRefunds.js) checks pending records at startup and every 30 seconds. Enable refund.created, refund.processed and refund.failed on the same signed Razorpay webhook. [Postman steps and failure cases](../docs/revision/REFUNDS-HINGLISH.md).
+[Refund logic](services/refunds.js) supports one final full or partial refund per eligible expired or cancelled order. The optional amount is a positive INR decimal string with at most two fractional digits. It cannot exceed the original capture. A different amount for a pending or processed request returns 409. The original amount, requested amount and confirmed refund appear as amountPaise, refundAmountPaise and refundedPaise. After processing, retainedPaise is the gross difference. It does not represent gateway fees or merchant net earnings. A smaller refund sets PARTIALLY_REFUNDED. A definite rejection leaves REVIEW. A lost response stays pending for reconciliation. No automatic resubmission. [Worker](workers/recoverRefunds.js) checks pending records at startup and every 30 seconds. Enable refund.created, refund.processed and refund.failed on the same signed Razorpay webhook.
