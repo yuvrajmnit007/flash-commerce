@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "node --env-file=.env --watch server.js",
     "start": "node --env-file=.env server.js",
+    "redis:start": "bash redis-local.sh start",
+    "redis:cli": "bash redis-local.sh cli",
+    "test:redis": "TEST_REDIS=1 node --env-file=.env --test tests/catalog.test.js",
     "db:setup": "node scripts/setup-db.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
@@ -17,7 +20,10 @@
   "dependencies": {
     "@prisma/client": "6.19.3",
     "express": "5.3.0",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "redis": "6.4.0"
   },
-  "devDependencies": { "prisma": "6.19.3" }
+  "devDependencies": {
+    "prisma": "6.19.3"
+  }
 }

@@ -1,6 +1,7 @@
 import express from 'express';
 import { prisma } from './db/prisma.js';
 import productRoutes from './routes/productRoutes.js';
+import { cacheStatus } from './cache/catalog.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 5001);
@@ -11,7 +12,7 @@ app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.get('/ready', async (req, res) => {
   try {
     await prisma.product.findFirst({ select: { id: true } });
-    res.json({ status: 'ready', database: 'connected' });
+    res.json({ status: 'ready', database: 'connected', cache: cacheStatus() });
   } catch {
     res.status(503).json({ status: 'not_ready', database: 'unavailable' });
   }

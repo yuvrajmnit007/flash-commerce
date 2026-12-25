@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db/prisma.js';
+import { invalidateLists, readCatalog } from '../cache/catalog.js';
 
 const serialize = product => ({ ...product, price: product.price.toFixed(2) });
 
@@ -34,6 +35,7 @@ export async function createProduct(req, res) {
   const product = await prisma.product.create({
     data: { title: title.trim(), description: description?.trim() || null, price: new Prisma.Decimal(price), currency: 'INR', imageUrl: imageUrl ?? null },
   });
+  await invalidateLists();
   res.location(`/api/product/${product.id}`).status(201).json({ product: serialize(product) });
 }
 
@@ -45,18 +47,26 @@ export async function listProducts(req, res) {
     return res.status(400).json({ error: 'page must be 1–99999 and limit must be 1–100.' });
   }
   const page = Number(pageText), limit = Number(limitText);
-  const [products, total] = await prisma.$transaction([
-    prisma.product.findMany({ skip: (page - 1) * limit, take: limit, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
-    prisma.product.count(),
-  ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-  res.json({ products: products.map(serialize), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+  const { status, body } = await readCatalog({ page, limit, fresh: req.query.fresh === '1' }, async () => {
+    const [products, total] = await prisma.$transaction([
+      prisma.product.findMany({ skip: (page - 1) * limit, take: limit, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
+      prisma.product.count(),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return { products: products.map(serialize), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  });
+  res.set('X-Cache', status).json(body);
 }
 
 export async function getProduct(req, res) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) {
     return res.status(400).json({ error: 'Product ID must be a UUID.' });
   }
-  const product = await prisma.product.findUnique({ where: { id: req.params.id } });
-  if (!product) return res.status(404).json({ error: 'Product not found.' });
-  res.json({ product: serialize(product) });
+  const id = req.params.id.toLowerCase();
+  const { status, body } = await readCatalog({ id, fresh: req.query.fresh === '1' }, async () => {
+    const product = await prisma.product.findUnique({ where: { id } });
+    return product ? { product: serialize(product) } : null;
+  });
+  res.set('X-Cache', status);
+  if (!body) return res.status(404).json({ error: 'Product not found.' });
+  res.json(body);
 }

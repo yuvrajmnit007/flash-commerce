@@ -22,7 +22,7 @@ export async function setItem(req, res) {
     return res.status(400).json({ error: 'quantity must be an integer between 1 and 100. Use DELETE to remove an item.' });
   }
   try {
-    const response = await fetch(new URL(`/api/product/${productId}`, productBase), {
+    const response = await fetch(new URL(`/api/product/${productId}?fresh=1`, productBase), {
       signal: AbortSignal.timeout(3000), redirect: 'error',
     });
     if (response.status === 404) return res.status(404).json({ error: 'Product not found.' });

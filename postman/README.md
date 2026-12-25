@@ -1,6 +1,8 @@
 ## Current 5200–5204 practice flow
 
-[Postman import](Health-to-Payment.postman_collection.json) · [All 51 requests with bodies and curl commands](ALL-REQUESTS.md)
+[Postman import](Health-to-Payment.postman_collection.json) · [All 53 requests with bodies and curl commands](ALL-REQUESTS.md)
+
+[Redis catalog lab](../product-service/README.md) · In a fresh run, send 23, 23a and 23b in quick succession. Inspect the response header `X-Cache` for MISS, HIT and BYPASS. The first two may differ if the key is warm, expired, evicted or Redis is offline. Step 23b explicitly requests the current database price. All three are public GET requests with no body.
 
 For [order events](../docs/revision/OUTBOX-HINGLISH.md), use a fresh order. Step 37 saves `fcOrder`. Steps 38a and 45a call `GET http://127.0.0.1:5204/api/checkout/orders/{{fcOrder}}/events` with the same customer cookie and no body. Expect one draft event after replay and one additional confirmation event after successful checkout. PENDING means the event awaits publication. PUBLISHED means Kafka acknowledged the event. Step 45b checks the fresh cart using GET after confirmation. Repeat only the read if needed. Start [Kafka and both workers](../infra/kafka/README.md) for cleanup.
 

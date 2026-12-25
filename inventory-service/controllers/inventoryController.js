@@ -24,7 +24,7 @@ export async function setInventory(req, res) {
   }
   // Product owns the catalog; inventory does not query its database directly.
   try {
-    const response = await fetch(new URL(`/api/product/${productId}`, productBase), {
+    const response = await fetch(new URL(`/api/product/${productId}?fresh=1`, productBase), {
       signal: AbortSignal.timeout(3000), redirect: 'error',
     });
     if (response.status === 404) return res.status(404).json({ error: 'Product not found.' });

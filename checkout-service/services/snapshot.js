@@ -49,7 +49,8 @@ export async function priceItems(lines) {
   // Bound catalog fan-out: at most five simultaneous product lookups.
   for (let start = 0; start < lines.length; start += 5) {
     const batch = await Promise.all(lines.slice(start, start + 5).map(async item => {
-      const result = await readJson(new URL(`/api/product/${item.productId}`, productBase), {}, 'Product', 409);
+      // Browsing tolerates cached data. Preview, draft and reserve use current prices.
+      const result = await readJson(new URL(`/api/product/${item.productId}?fresh=1`, productBase), {}, 'Product', 409);
       const product = result?.product;
       if (typeof product?.id !== 'string' || product.id.toLowerCase() !== item.productId.toLowerCase() || product.currency !== 'INR'
           || typeof product.title !== 'string' || !product.title.trim() || product.title.length > 200

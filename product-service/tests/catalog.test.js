@@ -28,13 +28,15 @@ async function stop(child) {
   }
 }
 
-test('public catalog, admin creation, exact prices, pagination and auth outage', async () => {
+test('public catalog, admin creation, exact prices, pagination and auth outage', async t => {
   const authEnv = parseEnv(readFileSync(new URL('../../auth-service/.env', import.meta.url), 'utf8'));
   const authDb = new AuthClient({ datasources: { db: { url: authEnv.DATABASE_URL } } });
   const prefix = `catalog-${randomUUID()}`;
   const email = `${prefix}@example.test`;
   const base = 'http://127.0.0.1:5081/api/product';
   let authServer, productServer;
+  const redisTests = process.env.TEST_REDIS === '1' ? await import('./redis-flow.js') : null;
+  const cache = await redisTests?.testRedis();
   const post = (data, cookie) => fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(data) });
   try {
     authServer = await start(fileURLToPath(new URL('../../auth-service/', import.meta.url)), {
@@ -42,6 +44,7 @@ test('public catalog, admin creation, exact prices, pagination and auth outage',
     });
     productServer = await start(fileURLToPath(new URL('../', import.meta.url)), {
       DATABASE_URL: process.env.DATABASE_URL, AUTH_SERVICE_URL: 'http://127.0.0.1:5080', PORT: '5081',
+      REDIS_URL: cache?.url || '', PRODUCT_CACHE_TTL_SECONDS: '2',
     });
     await authDb.user.create({ data: { firstName: 'Catalog', lastName: 'Test', email, passwordHash: await bcrypt.hash('Catalog-test-123', 12) } });
     const login = await fetch('http://127.0.0.1:5080/api/user/login', {
@@ -61,8 +64,16 @@ test('public catalog, admin creation, exact prices, pagination and auth outage',
     assert.equal(product.price, '1499.90'); assert.equal(product.currency, 'INR');
     assert.equal(created.headers.get('location'), `/api/product/${product.id}`);
     assert.equal((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).price.toFixed(2), '1499.90');
-    assert.deepEqual((await (await fetch(`${base}/${product.id}`)).json()).product, product);
-    assert.equal((await post({ ...data, title: `${prefix} bag`, price: '0.10' }, cookie)).status, 201);
+    const addBag = async () => assert.equal((await post({ ...data, title: `${prefix} bag`, price: '0.10' }, cookie)).status, 201);
+    if (cache) {
+      await t.test('Redis hit, TTL, invalidation, checkout repricing, timeouts and reconnect', () =>
+        redisTests.redisFlow({ base, cache, prisma, product, addBag }));
+    } else {
+      const detail = await fetch(`${base}/${product.id}`);
+      assert.equal(detail.headers.get('X-Cache'), 'BYPASS');
+      assert.deepEqual((await detail.json()).product, product);
+      await addBag();
+    }
     const p1 = await (await fetch(`${base}?page=1&limit=1`)).json();
     const p2 = await (await fetch(`${base}?page=2&limit=1`)).json();
     assert.equal(p1.products.length, 1); assert.equal(p2.products.length, 1);
@@ -88,6 +99,7 @@ test('public catalog, admin creation, exact prices, pagination and auth outage',
     assert.equal(await prisma.product.count({ where: { title: { startsWith: prefix } } }), 2);
   } finally {
     await stop(productServer); await stop(authServer);
+    await cache?.stop();
     try { await prisma.product.deleteMany({ where: { title: { startsWith: prefix } } }); }
     finally {
       try { await authDb.user.deleteMany({ where: { email } }); }
