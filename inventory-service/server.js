@@ -5,6 +5,7 @@ import inventoryRoutes from './routes/inventoryRoutes.js';
 
 import { HttpError } from './db/transaction.js';
 import { startExpiryWorker } from './workers/expiryWorker.js';
+import { reservationTtlSeconds } from './config/reservations.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 5003);
@@ -31,8 +32,8 @@ app.use((error, req, res, next) => {
   console.error('Inventory request failed:', error.code || error.name || 'UnknownError');
   res.status(500).json({ error: 'Internal server error.' });
 });
-const server = app.listen(port, '127.0.0.1', () => {
-  console.log(`Inventory service running at http://127.0.0.1:${port}`);
+const server = app.listen(port, process.env.BIND_HOST || '127.0.0.1', () => {
+  console.log(`Inventory service running at http://127.0.0.1:${port} (stock hold: ${reservationTtlSeconds}s)`);
   const stopWorker = startExpiryWorker();
   server.once('close', stopWorker);
 });
