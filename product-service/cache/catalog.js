@@ -12,6 +12,15 @@ const redis = connectCache(process.env.REDIS_URL);
 const pending = new Map();
 let staleLists = false;
 
+export async function invalidateProduct(id) {
+  const key = prefix + ':product:' + id;
+  await invalidateLists();
+  if (!redis?.isReady) return;
+  // A local stale fill must finish before its copy is evicted.
+  await pending.get(key)?.catch(() => {});
+  await redis.del(key).catch(() => console.warn('Detail eviction deferred to TTL.'));
+}
+
 export function cacheStatus() {
   return !redis ? 'disabled' : redis.isReady ? 'connected' : 'unavailable';
 }

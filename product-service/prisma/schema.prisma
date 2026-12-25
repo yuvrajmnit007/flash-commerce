@@ -9,6 +9,7 @@ datasource db {
 
 // Positive price, nonblank title and INR checks are retained in migration SQL.
 model Product {
+  archived    Boolean  @default(false)
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   title       String   @db.VarChar(200)
   description String?  @db.VarChar(2000)
