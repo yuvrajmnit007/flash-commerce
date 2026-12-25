@@ -6,7 +6,18 @@ node_modules/
 .DS_Store
 .local/
 docs
-postman
+# Personal API workspaces and local verification tools
+[Pp][Oo][Ss][Tt][Mm][Aa][Nn]/
+*.postman_collection.json
+*.postman_environment.json
+/handbook/API.md
+/api-gateway/tests/
+/compose.e2e.yaml
+/ops/docker-e2e.mjs
+/ops/test.sh
 scripts
 local
 infra
+!checkout-service/scripts/
+checkout-service/scripts/*
+!checkout-service/scripts/setup-db.js
