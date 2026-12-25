@@ -1,6 +1,6 @@
 import { prisma } from '../db/prisma.js';
 import { HttpError, uuid } from '../services/snapshot.js';
-import { startPayment, requireActive, recordPayment, syncPayment, paymentIdPattern } from '../services/payments.js';
+import { startPayment, requireActive, recordPayment, syncPayment, paymentIdPattern, minimumPaymentWindowMs } from '../services/payments.js';
 import { testKey, verifyCheckoutSignature, verifyWebhookSignature } from '../services/razorpay.js';
 import { resolveRefund, handleRefundEvent, parseRefundBody, refundTotals } from '../services/refunds.js';
 
@@ -78,39 +78,71 @@ async function session(req) {
 
 export async function paymentPage(req, res) {
   const payment = await session(req);
-  requireActive(payment.order);
-  if (payment.status !== 'OPEN') throw new HttpError(409, 'Payment session closed.');
+  const returnUrl = '/#orders/' + payment.order.id;
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
+  try {
+    requireActive(payment.order);
+    if (payment.status !== 'OPEN') throw new HttpError(409, 'Payment session closed.');
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    return res.status(409).type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1"><title>Flash Commerce · My Orders</title>
+      <main style="font:17px system-ui;margin:12vh auto;max-width:25rem;padding:1.5rem">
+      <strong>Flash Commerce</strong><h1>Payment window closed</h1>
+      <p>This link can no longer start a payment. If you already paid, check the order before doing anything else.</p>
+      <a href="${returnUrl}">View this order</a> · <a href="/#orders">My Orders</a></main></html>`);
+  }
   const options = { key: testKey(), amount: Number(payment.amountPaise), currency: 'INR',
     order_id: payment.gatewayOrderId, name: 'Flash Commerce', description: 'Test payment' };
   const config = JSON.stringify(options).replaceAll('<', '\\u003c');
-  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
   res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Flash Commerce · Razorpay test</title>
     <style>body{font:17px system-ui;background:#eef5f4;color:#153b37;margin:0}main{margin:10vh auto;padding:2rem;max-width:25rem;background:white;border-radius:1rem}button{font:inherit;border:0;background:#006358;color:white;padding:1rem;border-radius:.5rem;width:100%;cursor:pointer}button:disabled{opacity:.55}p{line-height:1.5}</style>
     <main><strong>Flash Commerce · Test mode</strong><h1>₹${payment.order.subtotal.toFixed(2)}</h1>
-    <p>Use Razorpay test details only. No real charge.</p><button id="pay">Pay with Razorpay</button>
-    <p id="message" role="status"></p></main>
-    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <p>Use Razorpay test details only. No real charge.</p><button disabled id="pay">Pay with Razorpay</button>
+    <p id="message" role="status">Checking the stock hold…</p>
+    <a href="${returnUrl}">View this order</a> · <a href="/#orders">My Orders</a></main>
+    <script defer src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <script>
       const options = ${config};
-      const deadline = ${payment.order.holdExpiresAt.getTime()};
+      // Navigation time includes script loading. Avoid relying on the device clock.
+      const remainingAtRender = ${payment.order.holdExpiresAt.getTime() - Date.now()};
+      const minimumWindow = ${minimumPaymentWindowMs};
+      const remaining = () => remainingAtRender - performance.now();
       const button = document.getElementById('pay');
       const message = document.getElementById('message');
+      let opened = false;
+      let verifying = false;
       function tick() {
-        const seconds = Math.ceil((deadline - Date.now()) / 1000);
-        if (seconds <= 0) button.disabled = true;
-        message.textContent = seconds > 0 ? 'Stock held for ' + seconds + ' more seconds.' : 'Stock hold expired. Create a new draft.';
+        if (verifying || opened) return;
+        const ms = remaining();
+        const seconds = Math.max(0, Math.ceil(ms / 1000));
+        button.disabled = ms <= minimumWindow || !window.Razorpay;
+        if (ms <= minimumWindow) {
+          clearInterval(timer);
+          message.textContent = 'Payment window closed. Check this order before starting another checkout.';
+        } else if (!window.Razorpay) {
+          message.textContent = 'Waiting for Razorpay. Check your connection if it does not load.';
+        } else {
+          message.textContent = 'Stock held for ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + '. Start payment before the last 2 minutes.';
+        }
       }
       const timer = setInterval(tick, 1000);
+      window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+      document.addEventListener('DOMContentLoaded', tick);
       tick();
       button.onclick = () => {
-        if (!window.Razorpay) { clearInterval(timer); message.textContent = 'Could not load Razorpay. Check your connection.'; return; }
-        if (Date.now() >= deadline) return tick();
+        if (opened || verifying || !window.Razorpay || remaining() <= minimumWindow) return tick();
+        opened = true;
         button.disabled = true;
+        // Leave time for the callback and inventory consumption.
         const checkout = new Razorpay({ ...options,
-          modal: { ondismiss: () => { if (Date.now() < deadline) button.disabled = false; } },
+          timeout: Math.floor(remaining() / 1000) - 30,
+          modal: { ondismiss: () => { opened = false; tick(); } },
           handler: async result => {
+            verifying = true;
+            button.disabled = true;
             clearInterval(timer);
             message.textContent = 'Verifying payment…';
             try {
@@ -120,13 +152,13 @@ export async function paymentPage(req, res) {
               const data = await response.json();
               if (!response.ok) throw new Error();
               message.textContent = data.orderStatus === 'CONFIRMED' ? 'Payment verified. Order confirmed.' :
-                data.paymentStatus === 'REVIEW' ? 'Payment captured but stock hold closed. Do not pay again. Contact support for refund review.' :
+                data.paymentStatus === 'REVIEW' ? 'Payment received. The hold closed before confirmation. This order is in the refund review queue. Do not pay again.' :
                 data.paymentStatus === 'REFUNDED' ? 'Test payment refunded. This order is closed.' :
                 data.paymentStatus === 'PARTIALLY_REFUNDED' ? 'Test payment partially refunded. Check your order for the amount.' :
                 data.paymentStatus === 'REFUND_PENDING' ? 'Refund pending. Do not pay again.' :
                 data.paymentStatus === 'REFUND_FAILED' ? 'Refund failed. Contact support.' :
-                'Confirmation pending. Check the same order in Postman.';
-            } catch { message.textContent = 'Confirmation pending. Use payment sync in Postman before trying again.'; }
+                'Confirmation pending. Check your order before trying again.';
+            } catch { message.textContent = 'Confirmation pending. Check payment status before trying again.'; }
           }
         });
         checkout.open();

@@ -1,9 +1,12 @@
 import { prisma } from '../db/prisma.js';
+import { OrderStatus } from '@prisma/client';
 import { buildSnapshot, HttpError, uuid } from '../services/snapshot.js';
 import { changeStock, reconcile, withItems } from '../services/orderStock.js';
 import { refundTotals } from '../services/refunds.js';
+import { paymentStartUntil } from '../services/payments.js';
 import { draftedEvent } from '../services/outbox.js';
 const serialize = order => ({ ...order, subtotal: order.subtotal.toFixed(2),
+  paymentStartUntil: paymentStartUntil(order),
   payment: order.payment ? { ...order.payment, ...refundTotals(order.payment) } : null,
   items: order.items.map(item => ({ ...item, unitPrice: item.unitPrice.toFixed(2), lineTotal: item.lineTotal.toFixed(2) })) });
 function emptyBody(req) {
@@ -38,16 +41,49 @@ export async function createOrder(req, res) {
     return res.json({ order: serialize(winner), replayed: true });
   }
 }
-export async function listOrders(req, res) {
-  const pageText = req.query.page ?? '1', limitText = req.query.limit ?? '20';
+async function orderPage(query, where, fields) {
+  const pageText = query.page ?? '1', limitText = query.limit ?? '20';
   if (typeof pageText !== 'string' || typeof limitText !== 'string' || !/^[1-9]\d{0,4}$/.test(pageText)
       || !/^[1-9]\d{0,2}$/.test(limitText) || Number(limitText) > 100) throw new HttpError(400, 'page must be 1–99999 and limit 1–100.');
-  const page = Number(pageText), limit = Number(limitText), where = { userId: req.user.id };
+  const page = Number(pageText), limit = Number(limitText);
   const [orders, total] = await prisma.$transaction([
-    prisma.order.findMany({ where, include: withItems, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit }),
+    prisma.order.findMany({ where, ...fields, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit }),
     prisma.order.count({ where }),
   ], { isolationLevel: 'RepeatableRead' });
-  res.json({ orders: orders.map(serialize), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+  return { orders, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+}
+
+export async function listOrders(req, res) {
+  const { orders, pagination } = await orderPage(req.query, { userId: req.user.id }, { include: withItems });
+  res.json({ orders: orders.map(serialize), pagination });
+}
+
+export async function listStoreOrders(req, res) {
+  if (req.user.role !== 'ADMIN') throw new HttpError(403, 'Admin access required.');
+  const { status, orderId } = req.query;
+  const where = {};
+  if (status !== undefined) {
+    if (!Object.values(OrderStatus).includes(status)) throw new HttpError(400, 'Invalid order status.');
+    where.status = status;
+  }
+  if (orderId !== undefined) {
+    if (typeof orderId !== 'string' || (!uuid.test(orderId) && !/^[a-f0-9]{8}$/i.test(orderId))) {
+      throw new HttpError(400, 'Use a full order ID or its first 8 characters.');
+    }
+    // The short ID in My Orders can match multiple UUIDs. Return every match.
+    where.id = orderId.length === 8
+      ? { gte: orderId + '-0000-0000-0000-000000000000', lte: orderId + '-ffff-ffff-ffff-ffffffffffff' }
+      : orderId;
+  }
+  // Keep the admin view read-only. Omit payment session IDs, retry keys and cart revisions.
+  const { orders, pagination } = await orderPage(req.query, where, {
+    select: {
+      id: true, userId: true, createdAt: true, status: true, currency: true, subtotal: true, holdExpiresAt: true,
+      items: { orderBy: { productId: 'asc' }, select: { title: true, quantity: true, unitPrice: true, lineTotal: true } },
+      payment: { select: { status: true, amountPaise: true, refundAmountPaise: true } },
+    },
+  });
+  res.json({ orders: orders.map(serialize), pagination });
 }
 export async function getOrder(req, res) {
   if (!uuid.test(req.params.id)) throw new HttpError(400, 'Order ID must be a UUID.');

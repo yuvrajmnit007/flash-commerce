@@ -2,6 +2,7 @@ import express from 'express';
 import { prisma } from './db/prisma.js';
 import { startRecovery } from './workers/recoverOrders.js';
 import { startRefundRecovery } from './workers/recoverRefunds.js';
+import { startPaymentRecovery } from './workers/recoverPayments.js';
 import checkoutRoutes from './routes/checkoutRoutes.js';
 
 import { paymentPage, verify, webhook } from './controllers/paymentController.js';
@@ -36,9 +37,12 @@ app.use((error, req, res, next) => {
   console.error('Checkout request failed:', error.code || error.name || 'UnknownError');
   res.status(500).json({ error: 'Internal server error.' });
 });
-const server = app.listen(port, '127.0.0.1', () => {
+const server = app.listen(port, process.env.BIND_HOST || '127.0.0.1', () => {
   console.log(`Checkout service running at http://127.0.0.1:${port}`);
   server.once('close', startRecovery());
   server.once('close', startRefundRecovery());
+  if (process.env.PAYMENT_RECOVERY !== 'off' && /^rzp_test_/.test(process.env.RAZORPAY_KEY_ID || '')) {
+    server.once('close', startPaymentRecovery());
+  }
 });
 server.on('error', error => { console.error('Checkout service failed to start:', error.message); process.exit(1); });

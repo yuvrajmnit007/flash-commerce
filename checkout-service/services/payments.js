@@ -8,9 +8,23 @@ export const paymentIdPattern = /^pay_[a-zA-Z0-9]{1,76}$/;
 const gatewayIdPattern = /^order_[a-zA-Z0-9]{1,74}$/;
 const paymentWithOrder = { order: true };
 
+// Stop opening new payment windows near expiry. A callback already in flight
+// must still be verified, even after this cutoff or the stock deadline.
+export const minimumPaymentWindowMs = 120_000;
+export function paymentStartUntil(order) {
+  return order.status === 'RESERVED' && order.holdExpiresAt
+    ? new Date(order.holdExpiresAt.getTime() - minimumPaymentWindowMs)
+    : null;
+}
+
 export function requireActive(order) {
-  if (order.status !== 'RESERVED' || !order.holdExpiresAt || order.holdExpiresAt <= new Date()) {
+  const cutoff = paymentStartUntil(order);
+  const now = Date.now();
+  if (!cutoff || order.holdExpiresAt.getTime() <= now) {
     throw new HttpError(409, 'Payment requires an active RESERVED order. Check the hold deadline.');
+  }
+  if (cutoff.getTime() <= now) {
+    throw new HttpError(409, 'Too little time left to start payment. Check this order in My Orders before trying again.');
   }
 }
 
