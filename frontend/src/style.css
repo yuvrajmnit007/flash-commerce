@@ -528,6 +528,49 @@ fieldset h3 {
   font-size: 21px;
   margin: 13px 0;
 }
+.photo-editor {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 16px;
+  padding: 14px;
+  margin: 18px 0 8px;
+  font-size: 14px;
+}
+.photo-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  background: #f0f2ff;
+  color: var(--blue);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.photo-preview img {
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+}
+.photo-editor small {
+  display: block;
+  margin: 4px 0 8px;
+  color: #555965;
+  overflow-wrap: anywhere;
+}
+.photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.photo-actions button {
+  min-height: 30px;
+}
+.photo-actions button:first-child {
+  color: var(--blue);
+}
 .primary {
   width: 100%;
   padding: 16px;

@@ -141,14 +141,14 @@ const drawings = {
 };
 export function Art({ p }) {
   const { art: Icon } = kind(p);
-  const [failed, setFailed] = React.useState(false);
-  if (p.imageUrl && !failed)
+  const [failed, setFailed] = React.useState(null);
+  if (p.imageUrl && failed !== p.imageUrl)
     return (
       <img
         className="illustration"
         alt=""
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
+        onError={() => setFailed(p.imageUrl)}
         src={p.imageUrl}
       />
     );

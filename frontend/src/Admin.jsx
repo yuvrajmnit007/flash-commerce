@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { api, stock, money } from './api';
 import { title } from './art';
 import { OrderSummary } from './Orders';
+import { ProductEditor } from './ProductEditor';
 
 const statuses = [
   'CONFIRMED',
@@ -197,13 +198,9 @@ export function Admin({ products, refresh, run }) {
     edit(null);
     if (m === 'Refunds') await refunds();
   };
-  async function save(form) {
-    const { quantity, ...fields } = Object.fromEntries(new FormData(form));
+  async function save({ quantity, ...fields }) {
     const path = editing.id ? 'product/' + editing.id : 'product';
-    const { product } = await api(path, editing.id ? 'PATCH' : 'POST', {
-      ...fields,
-      imageUrl: fields.imageUrl || null,
-    });
+    const { product } = await api(path, editing.id ? 'PATCH' : 'POST', fields);
     edit({ ...product, quantity });
     await refresh();
     // A failed stock write is recoverable by editing the same saved product.
@@ -251,46 +248,13 @@ export function Admin({ products, refresh, run }) {
           {next && <button onClick={() => run(() => refunds('', next))}>Load more</button>}
         </>
       ) : editing ? (
-        <form
+        <ProductEditor
           key={editing.id || 'new'}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = e.currentTarget;
-            run(() => save(form));
-          }}
-        >
-          <label>
-            Product name
-            <input required maxLength="200" name="title" defaultValue={editing.title} />
-          </label>
-          <label>
-            Price (INR)
-            <input required type="number" step=".01" min=".01" name="price" defaultValue={editing.price} />
-          </label>
-          <label>
-            Available stock
-            <input
-              required
-              type="number"
-              min="0"
-              max="1000000"
-              name="quantity"
-              defaultValue={editing.quantity ?? 0}
-            />
-          </label>
-          <label>
-            Description
-            <textarea name="description" maxLength="2000" defaultValue={editing.description} />
-          </label>
-          <label>
-            Image URL (HTTPS)
-            <input type="url" name="imageUrl" defaultValue={editing.imageUrl} />
-          </label>
-          <button className="primary">Save product</button>
-          <button type="button" onClick={() => edit(null)}>
-            Back
-          </button>
-        </form>
+          product={editing}
+          run={run}
+          save={save}
+          cancel={() => edit(null)}
+        />
       ) : (
         <>
           <button className="primary" onClick={() => edit({})}>

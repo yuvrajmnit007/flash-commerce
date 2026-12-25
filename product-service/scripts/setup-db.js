@@ -24,7 +24,15 @@ try {
   const found = await client.query('SELECT 1 FROM pg_database WHERE datname=$1', ['flash_commerce_products']);
   if (found.rowCount === 0) await client.query('CREATE DATABASE flash_commerce_products');
   if (!existsSync(envFile)) {
-    writeFileSync(envFile, `PORT=5001\nDATABASE_URL=${productUrl}\nAUTH_SERVICE_URL=http://127.0.0.1:${authEnv.PORT || 5000}\n`, { mode: 0o600 });
+    const settings = [
+      'PORT=5001',
+      `DATABASE_URL=${productUrl}`,
+      `AUTH_SERVICE_URL=http://127.0.0.1:${authEnv.PORT || 5000}`,
+      'CLOUDINARY_CLOUD_NAME=',
+      'CLOUDINARY_API_KEY=',
+      'CLOUDINARY_API_SECRET=',
+    ];
+    writeFileSync(envFile, settings.join('\n') + '\n', { mode: 0o600 });
   }
   console.log('Product database ready; local .env configured without printing credentials.');
 } finally {

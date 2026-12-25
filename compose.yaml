@@ -68,6 +68,9 @@ services:
     environment:
       PORT: 5001
       DATABASE_URL: postgresql://product:${PRODUCT_DB}@db/product
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       REDIS_URL: redis://redis:6379
       AUTH_SERVICE_URL: http://auth:5000
   cart:

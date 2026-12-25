@@ -12,7 +12,14 @@ const keys = [
   'RAZORPAY_WEBHOOK_SECRET',
 ];
 const values = keys.map((k) => k + '=' + randomBytes(32).toString('hex'));
-writeFileSync('.env', [...values, 'RAZORPAY_KEY_ID=', 'RAZORPAY_KEY_SECRET=', ''].join('\n'), {
+const integrations = [
+  'RAZORPAY_KEY_ID=',
+  'RAZORPAY_KEY_SECRET=',
+  'CLOUDINARY_CLOUD_NAME=',
+  'CLOUDINARY_API_KEY=',
+  'CLOUDINARY_API_SECRET=',
+];
+writeFileSync('.env', [...values, ...integrations, ''].join('\n'), {
   flag: 'wx',
   mode: 0o600,
 });

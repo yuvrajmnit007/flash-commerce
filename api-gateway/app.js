@@ -28,7 +28,7 @@ export function gateway(env = process.env) {
     if (!req.path.startsWith('/pay/')) {
       res.set(
         'Content-Security-Policy',
-        "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; connect-src 'self' https://api.cloudinary.com; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     }
     next();

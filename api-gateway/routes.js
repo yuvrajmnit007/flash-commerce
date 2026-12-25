@@ -5,7 +5,7 @@ const routes = [
   ['user', 'GET', '/api/user/(me|admin-check)'],
   ['user', 'POST', '/api/user/(login|logout|register)'],
   ['product', 'GET', '/api/product(/' + id + ')?'],
-  ['product', 'POST', '/api/product'],
+  ['product', 'POST', '/api/product(/images/sign)?'],
   ['product', 'PATCH DELETE', '/api/product/' + id],
   ['cart', 'GET', '/api/cart'],
   ['cart', 'PUT DELETE', '/api/cart/items/' + id],
